@@ -413,7 +413,7 @@ def generate_capa(stage, defect, key):
     prompt = build_prompt(stage, defect)
 
     response = client.chat.completions.create(
-        model="GPT-OSS 120B",
+        model="openai/gpt-oss-120b",
         messages=[
             {
                 "role": "system",
