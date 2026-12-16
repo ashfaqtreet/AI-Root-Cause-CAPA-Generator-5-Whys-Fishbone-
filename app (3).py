@@ -478,7 +478,7 @@ Keep each Fishbone cause concise (under 38 characters) so it fits cleanly on an 
                 user_msg = f"Manufacturing Stage: {stage}\nSeverity: {severity}\nDefect Description: {defect_input}"
 
                 response = client.chat.completions.create(
-                    model="llama-3.3-70b-versatile",
+                    model="openai/gpt-oss-120b",
                     messages=[
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_msg}
