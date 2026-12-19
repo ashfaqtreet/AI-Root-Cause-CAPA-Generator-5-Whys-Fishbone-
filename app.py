@@ -65,53 +65,63 @@ PROBLEM_TYPES = [
     "Other (describe below)",
 ]
 
-# ---------- THEMES: solid, high-contrast, leaf-green accents, NO fades ----------
+# ---------- THEMES: solid, high-contrast, leaf-green + WHITE text on green ----------
 THEMES = {
     "Light": {
-        "app_bg": "#eef4ec",          # soft leaf-tinted off-white
-        "panel": "#ffffff",           # pure white cards
-        "panel_alt": "#dfeedd",       # sidebar / tab strip (solid leaf tint)
-        "text": "#0d1b0f",            # near-black green
-        "muted": "#2f4a33",           # dark leaf-gray (AA on white & panel_alt)
-        "border": "#9fbf9c",          # solid leaf border
-        "accent": "#2e7d32",          # leaf green primary
-        "accent_dark": "#1b5e20",     # leaf green deep
-        "accent_text": "#ffffff",     # text on green
-        "hero_bg": "#0d3b1a",         # solid deep leaf (no gradient)
-        "hero_text": "#ffffff",
-        "hero_sub": "#d9f2dc",
+        "app_bg": "#eef4ec",
+        "panel": "#ffffff",
+        "panel_alt": "#dfeedd",
+        "text": "#0d1b0f",
+        "muted": "#2f4a33",
+        "border": "#9fbf9c",
+        "accent": "#2e7d32",
+        "accent_dark": "#1b5e20",
+        "accent_text": "#ffffff",     # WHITE on green
+        "hero_bg": "#0d3b1a",
+        "hero_text": "#ffffff",       # WHITE on green
+        "hero_sub": "#ffffff",        # WHITE on green (was #d9f2dc)
         "input": "#ffffff",
         "tab_bg": "#cfe4cc",
         "tab_text": "#0d1b0f",
+        "tab_selected_bg": "#2e7d32",
+        "tab_selected_text": "#ffffff",  # WHITE on green
         "metric_bg": "#ffffff",
         "metric_label": "#2f4a33",
         "metric_value": "#1b5e20",
         "btn": "#2e7d32",
         "btn_hover": "#1b5e20",
+        "btn_text": "#ffffff",        # WHITE on green
         "download": "#1b5e20",
+        "download_hover": "#0d3b1a",
+        "download_text": "#ffffff",   # WHITE on green
     },
     "Dark": {
-        "app_bg": "#08110a",          # near-black green
-        "panel": "#122016",           # dark leaf card
-        "panel_alt": "#0f1c13",       # sidebar / tab strip
-        "text": "#f1f8f0",            # near-white
-        "muted": "#c4dcc4",           # light leaf-gray (AA on dark)
-        "border": "#2f6b3a",          # leaf border
-        "accent": "#66bb6a",          # bright leaf green
-        "accent_dark": "#43a047",
-        "accent_text": "#08110a",     # dark text on bright green
-        "hero_bg": "#0d3b1a",         # solid deep leaf
-        "hero_text": "#ffffff",
-        "hero_sub": "#d9f2dc",
+        "app_bg": "#08110a",
+        "panel": "#122016",
+        "panel_alt": "#0f1c13",
+        "text": "#f1f8f0",
+        "muted": "#c4dcc4",
+        "border": "#2f6b3a",
+        "accent": "#43a047",
+        "accent_dark": "#2e7d32",
+        "accent_text": "#ffffff",     # WHITE on green
+        "hero_bg": "#0d3b1a",
+        "hero_text": "#ffffff",       # WHITE on green
+        "hero_sub": "#ffffff",        # WHITE on green
         "input": "#122016",
         "tab_bg": "#1a2e1f",
         "tab_text": "#f1f8f0",
+        "tab_selected_bg": "#43a047",
+        "tab_selected_text": "#ffffff",  # WHITE on green
         "metric_bg": "#122016",
         "metric_label": "#c4dcc4",
         "metric_value": "#66bb6a",
         "btn": "#43a047",
-        "btn_hover": "#66bb6a",
+        "btn_hover": "#2e7d32",
+        "btn_text": "#ffffff",        # WHITE on green
         "download": "#2e7d32",
+        "download_hover": "#1b5e20",
+        "download_text": "#ffffff",   # WHITE on green
     },
 }
 
@@ -137,7 +147,7 @@ with st.sidebar:
             "on Line 2, causing 3.2% batch rejection and high initial cutting force (>45 g)."
         )
 
-# ---------- GLOBAL CSS: solid colors, no gradients, no opacity/fades ----------
+# ---------- GLOBAL CSS: solid colors, WHITE on every green surface, no fades ----------
 T = THEMES[theme_mode]
 st.markdown(
 f"""
@@ -175,50 +185,58 @@ f"""
 /* Radio */
 [data-testid="stRadio"] label, [data-testid="stRadio"] span {{ color: {T['text']} !important; }}
 
-/* Hero — SOLID deep leaf, no gradient */
+/* Hero — SOLID deep leaf, WHITE text */
 .hero {{ background: {T['hero_bg']} !important;
  border: 1px solid {T['border']}; border-left: 8px solid {T['accent']};
  border-radius: 16px; padding: 24px 28px; margin: 4px 0 22px 0; }}
 .hero h1 {{ color: {T['hero_text']} !important; font-size: 2rem; margin: 0; font-weight: 800; }}
 .hero p {{ color: {T['hero_sub']} !important; margin: 7px 0 0 0; font-size: 1rem; }}
 
-/* Panels — solid white / dark leaf card */
+/* Panels */
 .panel {{ background: {T['panel']} !important;
  border: 1px solid {T['border']}; border-radius: 13px;
  padding: 18px 20px; margin: 10px 0; }}
 .panel h3 {{ color: {T['text']} !important; margin-top: 0; }}
 .panel p, .panel li {{ color: {T['text']} !important; }}
 
-/* Buttons — solid green, no gradient */
+/* Buttons — solid green, WHITE text, no gradient */
 div.stButton > button {{
- background: {T['btn']} !important; color: {T['accent_text']} !important;
+ background: {T['btn']} !important; color: {T['btn_text']} !important;
  border: 1px solid {T['accent_dark']} !important; border-radius: 10px;
  font-weight: 750; padding: .65rem 1rem; }}
-div.stButton > button:hover {{ background: {T['btn_hover']} !important; color: {T['accent_text']} !important; }}
+div.stButton > button:hover {{ background: {T['btn_hover']} !important; color: {T['btn_text']} !important; }}
+div.stButton > button p, div.stButton > button span {{ color: {T['btn_text']} !important; }}
 div.stDownloadButton > button {{
- background: {T['download']} !important; color: #ffffff !important;
+ background: {T['download']} !important; color: {T['download_text']} !important;
  border: 1px solid {T['accent_dark']} !important; border-radius: 10px; font-weight: 750; }}
-div.stDownloadButton > button:hover {{ background: {T['accent_dark']} !important; color: #ffffff !important; }}
+div.stDownloadButton > button:hover {{ background: {T['download_hover']} !important; color: {T['download_text']} !important; }}
+div.stDownloadButton > button p, div.stDownloadButton > button span {{ color: {T['download_text']} !important; }}
 
-/* Tabs — solid strip, solid selected */
+/* Tabs — solid strip, selected tab green + WHITE text */
 .stTabs [data-baseweb="tab-list"] {{ gap: 8px; background: {T['tab_bg']} !important;
  padding: 7px; border-radius: 11px; }}
 .stTabs [data-baseweb="tab"] {{ color: {T['tab_text']} !important; border-radius: 8px; font-weight: 650;
  background: transparent !important; }}
-.stTabs [aria-selected="true"] {{ background: {T['accent']} !important; color: {T['accent_text']} !important; }}
+.stTabs [data-baseweb="tab"] p, .stTabs [data-baseweb="tab"] span {{ color: {T['tab_text']} !important; }}
+.stTabs [aria-selected="true"] {{ background: {T['tab_selected_bg']} !important; }}
+.stTabs [aria-selected="true"] p, .stTabs [aria-selected="true"] span {{
+ color: {T['tab_selected_text']} !important; }}
 
 /* Metrics */
 [data-testid="stMetric"] {{ background: {T['metric_bg']} !important;
  border: 1px solid {T['border']} !important; padding: 12px; border-radius: 10px; }}
 [data-testid="stMetricLabel"] {{ color: {T['metric_label']} !important; }}
+[data-testid="stMetricLabel"] p, [data-testid="stMetricLabel"] span {{ color: {T['metric_label']} !important; }}
 [data-testid="stMetricValue"] {{ color: {T['metric_value']} !important; }}
+[data-testid="stMetricValue"] p, [data-testid="stMetricValue"] span {{ color: {T['metric_value']} !important; }}
 
 /* Expander */
 [data-testid="stExpander"] {{ background: {T['panel']} !important; border: 1px solid {T['border']} !important;
  border-radius: 10px; }}
 [data-testid="stExpander"] summary {{ color: {T['text']} !important; }}
+[data-testid="stExpander"] summary p, [data-testid="stExpander"] summary span {{ color: {T['text']} !important; }}
 
-/* Alerts (error/warning/info) — keep readable */
+/* Alerts */
 [data-testid="stAlert"] {{ color: {T['text']} !important; }}
 </style>
 
@@ -238,9 +256,10 @@ def draw_a4_fishbone(defect_title, stage, fishbone_data):
     ax.set_ylim(0, 70)
     ax.axis("off")
     ax.add_patch(patches.Rectangle((1.5, 1.5), 97, 67, linewidth=1.5, edgecolor="#1e293b", facecolor="none"))
+    # Header bar — deep leaf, WHITE title text
     ax.add_patch(patches.Rectangle((1.5, 62.5), 97, 6, linewidth=1, edgecolor="#1e293b", facecolor="#0d3b1a"))
-    ax.text(3.5, 65.5, "ISHIKAWA (6M) ROOT CAUSE FISHBONE", color="white", fontsize=12, weight="bold", va="center")
-    ax.text(96.5, 65.5, f"{stage} | {datetime.now():%Y-%m-%d}", color="#d9f2dc", fontsize=8, ha="right", va="center")
+    ax.text(3.5, 65.5, "ISHIKAWA (6M) ROOT CAUSE FISHBONE", color="#ffffff", fontsize=12, weight="bold", va="center")
+    ax.text(96.5, 65.5, f"{stage} | {datetime.now():%Y-%m-%d}", color="#ffffff", fontsize=8, ha="right", va="center")
     y = 33.5
     ax.annotate("", xy=(77, y), xytext=(6, y), arrowprops=dict(arrowstyle="->", lw=3, color="#0d3b1a"))
     head = patches.FancyBboxPatch((77.5, 25.5), 19, 16, boxstyle="round,pad=.5", linewidth=2, edgecolor="#b91c1c", facecolor="#fff1f2")
@@ -265,8 +284,10 @@ def draw_a4_fishbone(defect_title, stage, fishbone_data):
     for key, label, xt, yt, xs, top in categories:
         ax.plot([xt, xs], [yt, y], color="#2e7d32", lw=2)
         py = yt + (0.8 if top else -3.8)
-        ax.add_patch(patches.FancyBboxPatch((xt-9.5, py), 19, 3.2, boxstyle="round,pad=.25", edgecolor="#1b5e20", facecolor="#d9f2dc"))
-        ax.text(xt, py+1.6, label, color="#0d3b1a", fontsize=7.3, weight="bold", ha="center", va="center")
+        # Category box — solid leaf green with WHITE label text
+        ax.add_patch(patches.FancyBboxPatch((xt-9.5, py), 19, 3.2, boxstyle="round,pad=.25",
+                                             edgecolor="#1b5e20", facecolor="#2e7d32"))
+        ax.text(xt, py+1.6, label, color="#ffffff", fontsize=7.3, weight="bold", ha="center", va="center")
         causes = fishbone_data.get(key, [])
         for idx, cause in enumerate(causes[:3]):
             frac = [0.30, 0.62, 0.88][idx]
@@ -338,6 +359,7 @@ def add_fishbone_page(doc, defect_desc, stage, fishbone, fishbone_png):
     table = doc.add_table(rows=1, cols=2)
     table.style = "Table Grid"
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    # Header cells — leaf green with WHITE text
     set_cell_text(table.cell(0, 0), "6M Category", True, "FFFFFF", 9)
     set_cell_text(table.cell(0, 1), "Possible Causes / Investigation Points (editable)", True, "FFFFFF", 9)
     shade_cell(table.cell(0, 0), "1b5e20")
@@ -345,8 +367,8 @@ def add_fishbone_page(doc, defect_desc, stage, fishbone, fishbone_png):
 
     for label, key in labels:
         cells = table.add_row().cells
-        set_cell_text(cells[0], label, True, "0d3b1a", 9)
-        shade_cell(cells[0], "d9f2dc")
+        set_cell_text(cells[0], label, True, "FFFFFF", 9)
+        shade_cell(cells[0], "2e7d32")   # category cell green + WHITE text
         causes = fishbone.get(key, []) or ["Add investigation cause here"]
         set_cell_text(cells[1], "\n".join(f"• {cause}" for cause in causes), False, "1a2e1f", 9)
 
@@ -386,8 +408,12 @@ def build_a4_word_report(data, stage, defect_desc, problem_type, fishbone_png):
     ]
     for ri, row in enumerate(rows):
         for ci, val in enumerate(row):
-            set_cell_text(meta.cell(ri, ci), val, bold=(ci in (0, 2)), size=8)
-            if ci in (0, 2): shade_cell(meta.cell(ri, ci), "d9f2dc")
+            # Label cells: green with WHITE text
+            if ci in (0, 2):
+                set_cell_text(meta.cell(ri, ci), val, bold=True, color="FFFFFF", size=8)
+                shade_cell(meta.cell(ri, ci), "2e7d32")
+            else:
+                set_cell_text(meta.cell(ri, ci), val, bold=False, color="0d1b0f", size=8)
 
     def section(text):
         p = doc.add_paragraph(); p.paragraph_format.space_before = Pt(8); p.paragraph_format.space_after = Pt(3)
@@ -409,7 +435,8 @@ def build_a4_word_report(data, stage, defect_desc, problem_type, fishbone_png):
     shade_cell(wt.cell(0, 0), "1b5e20"); shade_cell(wt.cell(0, 1), "1b5e20")
     for i, finding in enumerate(data.get("five_whys", []), 1):
         cells = wt.add_row().cells
-        set_cell_text(cells[0], f"Why #{i}", True, size=8)
+        set_cell_text(cells[0], f"Why #{i}", True, color="FFFFFF", size=8)
+        shade_cell(cells[0], "2e7d32")
         set_cell_text(cells[1], finding, size=8)
 
     section("4. CORRECTIVE & PREVENTIVE ACTION PLAN")
@@ -424,12 +451,18 @@ def build_a4_word_report(data, stage, defect_desc, problem_type, fishbone_png):
     ]
     for vals in action_rows:
         cells = ct.add_row().cells
-        for i, val in enumerate(vals): set_cell_text(cells[i], val, bold=(i == 0), size=8)
+        for i, val in enumerate(vals):
+            if i == 0:
+                set_cell_text(cells[i], val, bold=True, color="FFFFFF", size=8)
+                shade_cell(cells[i], "2e7d32")
+            else:
+                set_cell_text(cells[i], val, size=8)
 
     section("5. QMS APPROVAL & SIGN-OFF")
     stbl = doc.add_table(rows=2, cols=3); stbl.style = "Table Grid"
     for i, role in enumerate(["Prepared By (QC)", "Reviewed By (Production)", "Approved By (QMS)"]):
-        set_cell_text(stbl.cell(0, i), role, True, size=8)
+        set_cell_text(stbl.cell(0, i), role, True, "FFFFFF", 8)
+        shade_cell(stbl.cell(0, i), "1b5e20")
         set_cell_text(stbl.cell(1, i), "Signature / Date: __________________", size=8)
 
     sec2 = doc.add_section()
@@ -543,35 +576,4 @@ if "rca_data" in st.session_state:
             use_container_width=True,
         )
 
-    tab1, tab2, tab3 = st.tabs(["🐟 6M Fishbone", "🔍 Containment & 5-Whys", "📋 Corrective & Preventive Actions"])
-    with tab1:
-        st.markdown(
-            "<div class='panel'><h3>6M Ishikawa diagram preview</h3>"
-            "<p>The Word report uses this same fishbone graphic. Its individual causes are also provided "
-            "in an editable Word cause register on the following page.</p></div>",
-            unsafe_allow_html=True,
-        )
-        st.image(st.session_state["fishbone_png"], use_container_width=True)
-        with st.expander("Review fishbone causes"):
-            for category, causes in data.get("fishbone", {}).items():
-                st.markdown(f"**{category}**")
-                for cause in causes: st.write(f"• {cause}")
-    with tab2:
-        c1, c2 = st.columns(2)
-        with c1:
-            st.markdown("<div class='panel'><h3>🚨 Immediate containment</h3>", unsafe_allow_html=True)
-            for item in data.get("containment", []): st.markdown(f"- {item}")
-            st.markdown("</div>", unsafe_allow_html=True)
-        with c2:
-            st.markdown("<div class='panel'><h3>🧠 5-Whys investigation</h3>", unsafe_allow_html=True)
-            for i, why in enumerate(data.get("five_whys", []), 1): st.markdown(f"**Why {i}:** {why}")
-            st.markdown("</div>", unsafe_allow_html=True)
-    with tab3:
-        st.markdown("<div class='panel'><h3>✅ Corrective action</h3>", unsafe_allow_html=True)
-        st.write(data.get("corrective_action", "")); st.markdown("</div>", unsafe_allow_html=True)
-        st.markdown("<div class='panel'><h3>🛡️ Preventive action</h3>", unsafe_allow_html=True)
-        st.write(data.get("preventive_action", "")); st.markdown("</div>", unsafe_allow_html=True)
-        st.markdown("<div class='panel'><h3>📈 Effectiveness verification</h3>", unsafe_allow_html=True)
-        st.write(data.get("verification", "")); st.markdown("</div>", unsafe_allow_html=True)
-
-st.caption("EdgeGuard AI is a decision-support tool. The investigation team must verify AI-suggested causes and approve actions using actual plant evidence.")
+    tab1, tab2, tab3 = st.tabs(["🐟 6M Fishbone", "
