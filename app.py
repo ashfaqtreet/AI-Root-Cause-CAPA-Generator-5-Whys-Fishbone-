@@ -5,7 +5,7 @@ import inspect
 import streamlit as st
 from groq import Groq
 from rca_core import (
-    ACTION_FIELDS, ACTION_STATUSES, EFFECTIVENESS_OUTCOMES, ROOT_VERIFIED, SIX_M, SIX_M_LABELS, SYSTEM_PROMPT, action_tracker_csv,
+    ACTION_FIELDS, ACTION_STATUSES, EFFECTIVENESS_OUTCOMES, ROOT_VERIFIED, SIX_M, SIX_M_LABELS, action_tracker_csv,
     blank_result, build_case_meta, normalize_result, parse_json_loose,
     review_result, missing_sections, clean_text, readiness_status, plant_today, tracker_csv, schedule_status,
 )
@@ -14,6 +14,7 @@ from defect_catalog import (
     PROCESS_STAGES, PROBLEM_TYPES, MANUAL_DEFECT, category_options,
     matching_defects, make_defect_template,
 )
+from process_guidance import investigation_guide, investigation_messages
 from casebook import (dashboard, make_record, merge_casebooks, serialize_casebook,
                       deserialize_casebook, upsert_case, MAX_BYTES)
 
@@ -582,8 +583,20 @@ with investigation_tab:
         st.markdown(panel_html("Investigation scope", scope), unsafe_allow_html=True)
         guidance_note("Choose the process and defect category in the sidebar, then select a matching defect above or enter your own observations. The case reference stays in this session and report; it is not sent as a separate AI field.")
 
+    def render_process_guide(guide_stage, guide_category):
+        guide = investigation_guide(guide_stage, guide_category)
+        with st.expander("Process-specific 6M investigation guide", expanded=False):
+            guidance_note("Use these checks to plan the investigation. They are possible checks, not confirmed causes or plant specifications.")
+            st.markdown(panel_html("Defect-specific evidence focus", f"<p>{esc(guide['focus'])}</p>"), unsafe_allow_html=True)
+            for offset in (0, 2, 4):
+                for col, key in zip(st.columns(2), SIX_M[offset:offset + 2]):
+                    with col:
+                        st.markdown(panel_html(SIX_M_LABELS[key], f"<p>{esc(guide['checks'][key])}</p>"), unsafe_allow_html=True)
+
+    render_process_guide(stage, problem_type)
+
     guidance_note(
-        "AI generation sends the defect, process, severity and observations to Groq. "
+        "AI generation sends the defect, process, category, severity and observations to Groq along with the relevant technical investigation guide. "
         "Remove confidential plant or personal information before using it. Manual mode makes no AI request."
     )
     if "rca_case" in st.session_state:
@@ -613,15 +626,9 @@ with investigation_tab:
                     parsed = blank_result(severity)
                     if generate_clicked:
                         client = Groq(api_key=api_key, timeout=40, max_retries=1)
-                        user_msg = (
-                            f"Manufacturing stage: {stage}\nProblem type: {problem_type}\nSeverity: {severity}\n"
-                            f"Defect description: {meta['defect']}\n"
-                            f"Actual observations (if supplied): {meta['observations'] or 'None supplied'}\n"
-                            "Prepare a practical, evidence-based investigation draft suitable for an ISO 9001 CAPA record."
-                        )
                         response = client.chat.completions.create(
                             model="openai/gpt-oss-120b",
-                            messages=[{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user_msg}],
+                            messages=investigation_messages(meta),
                             temperature=0.2,
                             response_format={"type": "json_object"},
                         )
@@ -674,6 +681,8 @@ with investigation_tab:
             a, b, c, d = st.tabs(["6M causes", "5 Whys & evidence", "CAPA assignments", "Effectiveness"])
             edited = {"fishbone": {}, "assignments": {}}
             with a:
+                if (meta["stage"], meta["problem_type"]) != (stage, problem_type):
+                    render_process_guide(meta["stage"], meta["problem_type"])
                 for offset in (0, 2, 4):
                     cols = st.columns(2)
                     for col, key in zip(cols, SIX_M[offset:offset + 2]):

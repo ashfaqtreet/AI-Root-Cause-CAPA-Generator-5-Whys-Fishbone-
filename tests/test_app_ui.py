@@ -61,6 +61,39 @@ class StreamlitSmokeTest(unittest.TestCase):
         self.assertIn("not actual plant data", app.text_area(key="defect_input").value)
         self.assertIn(heat_treatment, app.text_area(key="defect_input").value)
 
+    def test_process_guide_and_ai_request_use_current_selection(self):
+        import json
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from streamlit.testing.v1 import AppTest
+        from defect_catalog import PROCESS_STAGES, HARDNESS
+
+        path = Path(__file__).resolve().parents[1] / "app.py"
+        app = AppTest.from_file(str(path), default_timeout=30).run()
+        self.assertFalse(app.exception)
+        app.selectbox(key="stage_input").set_value(PROCESS_STAGES[4]).run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="problem_input").value, HARDNESS)
+        self.assertTrue(any("chilled-water flow" in item.value for item in app.markdown))
+        self.assertTrue(any("hardness at representative strip positions" in item.value for item in app.markdown))
+        app.text_area(key="defect_input").set_value("Illustrative hardness observation")
+        app.text_input(key="case_reference").set_value("PRIVATE-TEST-123")
+        next(widget for widget in app.text_input if widget.label == "Groq API Key").set_value("test-only")
+        with patch("groq.Groq") as fake:
+            endpoint = fake.return_value.chat.completions.create
+            endpoint.return_value = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+                content=json.dumps({"fishbone": {"Machine": ["Check cooling flow"]}, "evidence_to_check": ["Review cooling record"]})
+            ))])
+            next(button for button in app.button if button.label == "Generate AI draft").click().run()
+            self.assertFalse(app.exception)
+            endpoint.assert_called_once()
+            messages = endpoint.call_args.kwargs["messages"]
+            self.assertIn("chilled-water flow", messages[0]["content"])
+            self.assertNotIn("PRIVATE-TEST-123", str(messages))
+            self.assertEqual(app.session_state["rca_case"]["meta"]["stage"], PROCESS_STAGES[4])
+            self.assertEqual(app.session_state["rca_case"]["data"]["fishbone"]["Machine"], ["Check cooling flow"])
+            self.assertEqual(app.session_state["rca_case"]["data"]["verified_root_cause"], "")
+
     def test_create_save_reopen_manual_cases(self):
         from streamlit.testing.v1 import AppTest
 
