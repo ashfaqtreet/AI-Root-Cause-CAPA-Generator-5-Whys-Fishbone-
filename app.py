@@ -5,11 +5,13 @@ import inspect
 import streamlit as st
 from groq import Groq
 from rca_core import (
-    ACTION_FIELDS, ROOT_VERIFIED, SIX_M, SIX_M_LABELS, SYSTEM_PROMPT, action_tracker_csv,
+    ACTION_FIELDS, ACTION_STATUSES, EFFECTIVENESS_OUTCOMES, ROOT_VERIFIED, SIX_M, SIX_M_LABELS, SYSTEM_PROMPT, action_tracker_csv,
     blank_result, build_case_meta, normalize_result, parse_json_loose,
-    review_result, missing_sections, clean_text,
+    review_result, missing_sections, clean_text, readiness_status, plant_today, tracker_csv, schedule_status,
 )
 from reporting import draw_a4_fishbone, build_a4_word_report
+from casebook import (dashboard, make_record, merge_casebooks, serialize_casebook,
+                      deserialize_casebook, upsert_case, MAX_BYTES)
 
 st.set_page_config(
     page_title="EdgeGuard AI | RCA & CAPA Copilot",
@@ -209,6 +211,9 @@ def get_secret_key():
 
 
 st.session_state.setdefault("defect_input", "")
+st.session_state.setdefault("casebook", {})
+st.session_state.setdefault("review_epoch", 0)
+SEVERITIES = ["Critical (Line Stop)", "Major (Batch Quarantine)", "Minor (Process Drift)"]
 
 
 def load_example():
@@ -234,7 +239,7 @@ with st.sidebar:
     stage = st.selectbox("Blade manufacturing process", PROCESS_STAGES, index=9, key="stage_input")
     problem_type = st.selectbox("Problem / defect category", PROBLEM_TYPES, index=0, key="problem_input")
     severity = st.selectbox(
-        "Severity", ["Critical (Line Stop)", "Major (Batch Quarantine)", "Minor (Process Drift)"], index=1, key="severity_input"
+        "Severity", SEVERITIES, index=1, key="severity_input"
     )
     st.caption(
         "Select the process where the defect was detected. If the defect relates to another operation, "
@@ -347,244 +352,440 @@ st.markdown(
 )
 
 
-# ----------------------- Investigation setup -----------------------
-st.subheader("1. Investigation setup")
-left, right = st.columns([1.45, 1])
-with left:
-    defect_input = st.text_area(
-        "Describe the non-conformance / shop-floor defect",
-        key="defect_input",
-        height=150,
-        max_chars=6000,
-        placeholder="What happened, where, when, quantity affected, and the specification or expected condition?",
-    )
-    reference = st.text_input("Case / batch / machine reference (optional)", key="case_reference", max_chars=180)
-    observations = st.text_area(
-        "Known observations or inspection results (optional)",
-        key="observations_input", height=100, max_chars=6000,
-        placeholder="Enter only actual observations, e.g. instrument reading, inspection finding, trial or process record.",
-    )
-with right:
-    scope = (
-        kv_html("Process", stage) + kv_html("Problem type", problem_type) + kv_html("Severity", severity)
-        + "<p class='muted'>AI-generated causes are hypotheses. Confirm them with process data, inspection and team investigation.</p>"
-    )
-    st.markdown(panel_html("Investigation scope", scope), unsafe_allow_html=True)
-    st.caption("Choose the process, defect category and severity in the sidebar. The reference stays in this session and report; it is not sent as a separate AI field.")
-
-st.caption(
-    "AI generation sends the defect, process, severity and observations to Groq. "
-    "Remove confidential plant or personal information before using it. Manual mode makes no AI request."
-)
-if "rca_case" in st.session_state:
-    st.caption("Starting another case replaces the current session draft. Export it first if you need to retain it.")
-
-c1, c2 = st.columns([1.4, 1])
-with c1:
-    generate_clicked = st.button("Generate AI draft", type="primary", **BTN_W)
-with c2:
-    manual_clicked = st.button("Start manual RCA draft", **BTN_W)
+# ----------------------- Case lifecycle -----------------------
+def render_case(record):
+    """Render a saved record before making it active."""
+    meta, data = record["meta"], record["data"]
+    png = draw_a4_fishbone(meta["defect"], meta["stage"], data["fishbone"], meta["date"])
+    word = build_a4_word_report(data, meta, png)
+    return {"data": data, "meta": meta, "png": png, "word": word}
 
 
 def save_case(data, meta):
-    """Render first, then replace the saved snapshot together."""
-    png = draw_a4_fishbone(meta["defect"], meta["stage"], data["fishbone"], meta["date"])
-    word = build_a4_word_report(data, meta, png)
-    st.session_state["rca_case"] = {"data": data, "meta": meta, "png": png, "word": word}
+    """Update history and active exports only after both validate and render."""
+    record = make_record(meta, data)
+    history = upsert_case(st.session_state["casebook"], record)
+    snapshot = render_case(record)
+    st.session_state["casebook"] = history
+    st.session_state["rca_case"] = snapshot
 
 
-if generate_clicked or manual_clicked:
-    if not clean_text(defect_input):
-        st.warning("Enter a defect description first.")
-    elif generate_clicked and not api_key:
-        st.error("Add your GROQ_API_KEY in Streamlit Secrets or enter it in the sidebar, or start a manual draft.")
-    else:
-        source = "AI-assisted draft (Groq)" if generate_clicked else "Manual investigation draft"
-        meta = build_case_meta(stage, problem_type, severity, defect_input, reference, observations, source)
-        with st.spinner("Preparing the investigation draft..."):
-            try:
-                parsed = blank_result(severity)
-                if generate_clicked:
-                    client = Groq(api_key=api_key, timeout=40, max_retries=1)
-                    user_msg = (
-                        f"Manufacturing stage: {stage}\nProblem type: {problem_type}\nSeverity: {severity}\n"
-                        f"Defect description: {meta['defect']}\n"
-                        f"Actual observations (if supplied): {meta['observations'] or 'None supplied'}\n"
-                        "Prepare a practical, evidence-based investigation draft suitable for an ISO 9001 CAPA record."
-                    )
-                    response = client.chat.completions.create(
-                        model="openai/gpt-oss-120b",
-                        messages=[{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user_msg}],
-                        temperature=0.2,
-                        response_format={"type": "json_object"},
-                    )
-                    parsed = normalize_result(parse_json_loose(response.choices[0].message.content), severity)
-                    if (not parsed["five_whys"] and not parsed["containment"]
-                            and not any(parsed["fishbone"].values()) and not any(parsed[key] for key, _ in ACTION_FIELDS)):
-                        raise ValueError("No usable analysis")
-                save_case(parsed, meta)
-                st.success("Draft created. Review and save the investigation below.")
-            except Exception:
-                # Avoid exposing credentials, request contents or raw provider error messages.
-                st.error("Could not create the draft. Check the API key, connection or service availability if using AI. You can retry or use manual mode. Any previous saved draft is unchanged.")
+def open_history_case():
+    case_id = st.session_state.get("history_case_choice")
+    record = st.session_state["casebook"].get(case_id)
+    if not record:
+        return
+    try:
+        snapshot = render_case(record)
+        meta = record["meta"]
+        st.session_state["stage_input"] = meta["stage"] if meta["stage"] in PROCESS_STAGES else PROCESS_STAGES[-1]
+        st.session_state["problem_input"] = meta["problem_type"] if meta["problem_type"] in PROBLEM_TYPES else PROBLEM_TYPES[-1]
+        st.session_state["severity_input"] = meta["severity"] if meta["severity"] in SEVERITIES else SEVERITIES[1]
+        st.session_state["defect_input"] = meta["defect"]
+        st.session_state["case_reference"] = meta["reference"]
+        st.session_state["observations_input"] = meta["observations"]
+        st.session_state["rca_case"] = snapshot
+        st.session_state["review_epoch"] += 1
+        st.session_state["history_notice"] = ("success", f"{case_id} opened. Select the Investigation tab to review or update it.")
+    except Exception:
+        st.session_state["history_notice"] = ("error", "Could not open the case. Your saved history is unchanged.")
 
 
-# ----------------------- Investigator review and synchronized exports -----------------------
-if "rca_case" in st.session_state:
-    case = st.session_state["rca_case"]
-    data, meta = case["data"], case["meta"]
-    case_id = meta["id"]
+def clear_history():
+    if not st.session_state.get("confirm_clear_casebook"):
+        return
+    st.session_state["casebook"] = {}
+    st.session_state.pop("rca_case", None)
+    st.session_state.pop("history_case_choice", None)
+    st.session_state["review_epoch"] += 1
+    st.session_state["defect_input"] = ""
+    st.session_state["case_reference"] = ""
+    st.session_state["observations_input"] = ""
+    st.session_state["confirm_clear_casebook"] = False
+    st.session_state["history_notice"] = ("success", "Session casebook cleared. Downloaded archives were not changed.")
 
-    st.divider()
-    st.subheader("2. Review and validate the investigation")
-    st.caption(f"{case_id} | {meta['date']} | {meta['source']}")
-    st.markdown(
-        "<div class='stats'>"
-        f"<div class='stat'><span class='k'>Process stage</span><span class='v'>{esc(meta['stage'])}</span></div>"
-        f"<div class='stat'><span class='k'>Problem category</span><span class='v'>{esc(meta['problem_type'])}</span></div>"
-        f"<div class='stat {severity_class(data['severity'])}'><span class='k'>Severity</span>"
-        f"<span class='v'>{esc(data['severity'])}</span></div></div>",
-        unsafe_allow_html=True,
+
+investigation_tab, history_tab = st.tabs(["Investigation", "CAPA history & monitoring"])
+with investigation_tab:
+    # ----------------------- Investigation setup -----------------------
+    st.subheader("1. Investigation setup")
+    left, right = st.columns([1.45, 1])
+    with left:
+        defect_input = st.text_area(
+            "Describe the non-conformance / shop-floor defect",
+            key="defect_input",
+            height=150,
+            max_chars=6000,
+            placeholder="What happened, where, when, quantity affected, and the specification or expected condition?",
+        )
+        reference = st.text_input("Case / batch / machine reference (optional)", key="case_reference", max_chars=180)
+        observations = st.text_area(
+            "Known observations or inspection results (optional)",
+            key="observations_input", height=100, max_chars=6000,
+            placeholder="Enter only actual observations, e.g. instrument reading, inspection finding, trial or process record.",
+        )
+    with right:
+        scope = (
+            kv_html("Process", stage) + kv_html("Problem type", problem_type) + kv_html("Severity", severity)
+            + "<p class='muted'>AI-generated causes are hypotheses. Confirm them with process data, inspection and team investigation.</p>"
+        )
+        st.markdown(panel_html("Investigation scope", scope), unsafe_allow_html=True)
+        st.caption("Choose the process, defect category and severity in the sidebar. The reference stays in this session and report; it is not sent as a separate AI field.")
+
+    st.caption(
+        "AI generation sends the defect, process, severity and observations to Groq. "
+        "Remove confidential plant or personal information before using it. Manual mode makes no AI request."
     )
-    st.markdown(panel_html("Saved case problem", f"<p>{text_html(meta['defect'])}</p>"), unsafe_allow_html=True)
-    if (
-        meta["stage"], meta["problem_type"], meta["severity"], meta["defect"],
-        meta["reference"], meta["observations"]
-    ) != (
-        stage, problem_type, severity, clean_text(defect_input),
-        clean_text(reference), clean_text(observations)
-    ):
-        st.warning("Setup fields have changed. The review and exports below still belong to the saved case. Generate or start a new draft to use the changed setup.")
+    if "rca_case" in st.session_state:
+        st.caption("Starting a new case preserves the previous saved review in CAPA History. Unsaved edits are not retained.")
 
-    # Per-case widget keys prevent one investigation from inheriting another's review.
-    def review_key(field):
-        return f"review::{case_id}::{field}"
+    c1, c2 = st.columns([1.4, 1])
+    with c1:
+        generate_clicked = st.button("Generate AI draft", type="primary", **BTN_W)
+    with c2:
+        manual_clicked = st.button("Start manual RCA draft", **BTN_W)
 
-    with st.form(f"review_form_{case_id}"):
-        st.caption("Edit one item per line for the 5 Whys, possible causes and evidence checks. Save review to update the diagram and every export.")
-        a, b, c = st.tabs(["6M causes", "5 Whys & evidence", "CAPA assignments"])
-        edited = {"fishbone": {}, "assignments": {}}
-        with a:
-            for offset in (0, 2, 4):
-                cols = st.columns(2)
-                for col, key in zip(cols, SIX_M[offset:offset + 2]):
-                    with col:
-                        edited["fishbone"][key] = st.text_area(
-                            SIX_M_LABELS[key], value="\n".join(data["fishbone"].get(key, [])),
-                            key=review_key(key), height=110,
+
+    if generate_clicked or manual_clicked:
+        if not clean_text(defect_input):
+            st.warning("Enter a defect description first.")
+        elif generate_clicked and not api_key:
+            st.error("Add your GROQ_API_KEY in Streamlit Secrets or enter it in the sidebar, or start a manual draft.")
+        else:
+            source = "AI-assisted draft (Groq)" if generate_clicked else "Manual investigation draft"
+            meta = build_case_meta(stage, problem_type, severity, defect_input, reference, observations, source)
+            with st.spinner("Preparing the investigation draft..."):
+                try:
+                    parsed = blank_result(severity)
+                    if generate_clicked:
+                        client = Groq(api_key=api_key, timeout=40, max_retries=1)
+                        user_msg = (
+                            f"Manufacturing stage: {stage}\nProblem type: {problem_type}\nSeverity: {severity}\n"
+                            f"Defect description: {meta['defect']}\n"
+                            f"Actual observations (if supplied): {meta['observations'] or 'None supplied'}\n"
+                            "Prepare a practical, evidence-based investigation draft suitable for an ISO 9001 CAPA record."
                         )
-        with b:
-            edited["containment"] = st.text_area(
-                "Immediate containment", value="\n".join(data["containment"]),
-                key=review_key("containment"), height=110,
-            )
-            edited["five_whys"] = st.text_area(
-                "5 Whys causal chain (proposed findings)", value="\n".join(data["five_whys"]),
-                key=review_key("five_whys"), height=170,
-            )
-            edited["suspected_root_cause"] = st.text_area(
-                "Suspected root cause", value=data["suspected_root_cause"], key=review_key("suspected"), height=100,
-            )
-            edited["evidence_to_check"] = st.text_area(
-                "Evidence / tests needed to verify candidates", value="\n".join(data["evidence_to_check"]),
-                key=review_key("evidence_to_check"), height=120,
-            )
-            st.markdown("**Investigator's verification record**")
-            edited["verified_root_cause"] = st.text_area(
-                "Investigator-confirmed cause", value=data["verified_root_cause"], key=review_key("verified_cause"),
-                height=100, placeholder="Leave blank until supported by actual findings.",
-            )
-            edited["verification_evidence"] = st.text_area(
-                "Actual supporting evidence / test or record reference", value=data["verification_evidence"],
-                key=review_key("verification_evidence"), height=120,
-            )
-            st.caption("Only choose “Save as verified” when you have personally validated the recorded cause against actual supporting evidence.")
-        with c:
-            for key, label in ACTION_FIELDS:
-                edited[key] = st.text_area(
-                    label, value=data[key], key=review_key(key), height=120,
+                        response = client.chat.completions.create(
+                            model="openai/gpt-oss-120b",
+                            messages=[{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user_msg}],
+                            temperature=0.2,
+                            response_format={"type": "json_object"},
+                        )
+                        parsed = normalize_result(parse_json_loose(response.choices[0].message.content), severity)
+                        if (not parsed["five_whys"] and not parsed["containment"]
+                                and not any(parsed["fishbone"].values()) and not any(parsed[key] for key, _ in ACTION_FIELDS)):
+                            raise ValueError("No usable analysis")
+                    save_case(parsed, meta)
+                    st.success("Draft created. Review and save the investigation below.")
+                except Exception:
+                    # Avoid exposing credentials, request contents or raw provider error messages.
+                    st.error("Could not create the draft. Check the API key, connection or service availability if using AI. You can retry or use manual mode. Any previous saved draft is unchanged.")
+
+
+    # ----------------------- Investigator review and synchronized exports -----------------------
+    if "rca_case" in st.session_state:
+        case = st.session_state["rca_case"]
+        data, meta = case["data"], case["meta"]
+        case_id = meta["id"]
+
+        st.divider()
+        st.subheader("2. Review and validate the investigation")
+        st.caption(f"{case_id} | {meta['date']} | {meta['source']}")
+        st.markdown(
+            "<div class='stats'>"
+            f"<div class='stat'><span class='k'>Process stage</span><span class='v'>{esc(meta['stage'])}</span></div>"
+            f"<div class='stat'><span class='k'>Problem category</span><span class='v'>{esc(meta['problem_type'])}</span></div>"
+            f"<div class='stat {severity_class(data['severity'])}'><span class='k'>Severity</span>"
+            f"<span class='v'>{esc(data['severity'])}</span></div></div>",
+            unsafe_allow_html=True,
+        )
+        st.markdown(panel_html("Saved case problem", f"<p>{text_html(meta['defect'])}</p>"), unsafe_allow_html=True)
+        if (
+            meta["stage"], meta["problem_type"], meta["severity"], meta["defect"],
+            meta["reference"], meta["observations"]
+        ) != (
+            stage, problem_type, severity, clean_text(defect_input),
+            clean_text(reference), clean_text(observations)
+        ):
+            st.warning("Setup fields have changed. The review and exports below still belong to the saved case. Generate or start a new draft to use the changed setup.")
+
+        # Per-case widget keys prevent one investigation from inheriting another's review.
+        epoch = st.session_state["review_epoch"]
+
+        def review_key(field):
+            return f"review::{case_id}::{epoch}::{field}"
+
+        with st.form(f"review_form_{case_id}_{epoch}"):
+            st.caption("Edit one item per line for the 5 Whys, possible causes and evidence checks. Save review to update the diagram and every export.")
+            a, b, c, d = st.tabs(["6M causes", "5 Whys & evidence", "CAPA assignments", "Effectiveness"])
+            edited = {"fishbone": {}, "assignments": {}}
+            with a:
+                for offset in (0, 2, 4):
+                    cols = st.columns(2)
+                    for col, key in zip(cols, SIX_M[offset:offset + 2]):
+                        with col:
+                            edited["fishbone"][key] = st.text_area(
+                                SIX_M_LABELS[key], value="\n".join(data["fishbone"].get(key, [])),
+                                key=review_key(key), height=110,
+                            )
+            with b:
+                edited["containment"] = st.text_area(
+                    "Immediate containment", value="\n".join(data["containment"]),
+                    key=review_key("containment"), height=110,
                 )
-                owner_col, date_col = st.columns(2)
+                edited["five_whys"] = st.text_area(
+                    "5 Whys causal chain (proposed findings)", value="\n".join(data["five_whys"]),
+                    key=review_key("five_whys"), height=170,
+                )
+                edited["suspected_root_cause"] = st.text_area(
+                    "Suspected root cause", value=data["suspected_root_cause"], key=review_key("suspected"), height=100,
+                )
+                edited["evidence_to_check"] = st.text_area(
+                    "Evidence / tests needed to verify candidates", value="\n".join(data["evidence_to_check"]),
+                    key=review_key("evidence_to_check"), height=120,
+                )
+                st.markdown("**Investigator's verification record**")
+                edited["verified_root_cause"] = st.text_area(
+                    "Investigator-confirmed cause", value=data["verified_root_cause"], key=review_key("verified_cause"),
+                    height=100, placeholder="Leave blank until supported by actual findings.",
+                )
+                edited["verification_evidence"] = st.text_area(
+                    "Actual supporting evidence / test or record reference", value=data["verification_evidence"],
+                    key=review_key("verification_evidence"), height=120,
+                )
+                st.caption("Only choose “Save as verified” when you have personally validated the recorded cause against actual supporting evidence.")
+            with c:
+                for key, label in ACTION_FIELDS:
+                    edited[key] = st.text_area(
+                        label, value=data[key], key=review_key(key), height=120,
+                    )
+                    owner_col, date_col = st.columns(2)
+                    assignment = data["assignments"][key]
+                    with owner_col:
+                        owner = st.text_input(
+                            f"{label} — responsible person / department", value=assignment["owner"],
+                            key=review_key(key + "_owner"),
+                        )
+                    with date_col:
+                        target = st.text_input(
+                            f"{label} — target date", value=assignment["target"],
+                            key=review_key(key + "_target"), placeholder="YYYY-MM-DD (e.g. 2027-01-15)",
+                        )
+                    status = st.selectbox(
+                        f"{label} — action status", ACTION_STATUSES,
+                        index=ACTION_STATUSES.index(assignment.get("status", ACTION_STATUSES[0])),
+                        key=review_key(key + "_status"),
+                    )
+                    completed = st.text_input(
+                        f"{label} — actual completion date (YYYY-MM-DD)",
+                        value=assignment.get("completed_on", ""), key=review_key(key + "_completed"),
+                    )
+                    proof = st.text_area(
+                        f"{label} — completion evidence / record reference",
+                        value=assignment.get("completion_evidence", ""), key=review_key(key + "_proof"),
+                        height=90,
+                    )
+                    edited["assignments"][key] = {
+                        "owner": owner, "target": target, "status": status,
+                        "completed_on": completed, "completion_evidence": proof,
+                    }
+                    st.divider()
+            with d:
+                st.caption("Record the actual effectiveness assessment only after collecting evidence against the agreed acceptance criteria.")
+                outcome = data.get("effectiveness_outcome", "Pending")
+                edited["effectiveness_outcome"] = st.selectbox(
+                    "Assessment outcome", EFFECTIVENESS_OUTCOMES,
+                    index=EFFECTIVENESS_OUTCOMES.index(outcome), key=review_key("effectiveness_outcome"),
+                )
+                edited["effectiveness_date"] = st.text_input(
+                    "Assessment date (YYYY-MM-DD)", value=data.get("effectiveness_date", ""),
+                    key=review_key("effectiveness_date"),
+                )
+                edited["effectiveness_evidence"] = st.text_area(
+                    "Actual results, acceptance criteria, period and evidence reference",
+                    value=data.get("effectiveness_evidence", ""), key=review_key("effectiveness_evidence"),
+                    height=150,
+                )
+                st.caption("An Effective assessment requires the corrective and preventive actions to be completed by the assessment date. QMS approval remains a separate process.")
+            pending_col, verified_col = st.columns(2)
+            with pending_col:
+                saved_pending = st.form_submit_button("Save review (verification pending)", type="primary")
+            with verified_col:
+                saved_verified = st.form_submit_button("Save as investigator-verified")
+
+        if saved_pending or saved_verified:
+            try:
+                reviewed = review_result(edited, meta["severity"], confirm=saved_verified)
+                save_case(reviewed, meta)
+                case = st.session_state["rca_case"]
+                data = case["data"]
+                st.success("Review saved. Fishbone, Word report and action tracker are synchronized.")
+            except ValueError as exc:
+                st.error(str(exc))
+            except Exception:
+                st.error("Could not refresh the report. The last saved version is unchanged.")
+
+        st.subheader("3. Saved investigation and export")
+        if data["root_status"] == ROOT_VERIFIED:
+            st.success("Root cause marked verified by the investigator. QMS approval is still pending.")
+        else:
+            st.info("Root cause remains a hypothesis. Record the supporting evidence and confirm it in the review form.")
+        incomplete = missing_sections(data)
+        if incomplete:
+            st.warning("Draft sections still to complete: " + ", ".join(incomplete))
+        st.caption("Downloads use the last saved review. For future editing, export your casebook in CAPA History before leaving.")
+        readiness = readiness_status(data)
+        if readiness == "Ready for QMS approval":
+            st.success("Ready for QMS approval — formal closure is still pending.")
+        elif readiness == "Reassessment required":
+            st.error("Effectiveness assessment is Ineffective. Reassess causes/actions before approval.")
+        else:
+            st.info("QMS readiness: " + readiness)
+
+        d1, d2, d3 = st.columns([1.4, 1, 1])
+        with d1:
+            st.download_button(
+                "CAPA report (.docx)", data=case["word"],
+                file_name=f"EdgeGuard_{case_id}.docx",
+                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", **DL_W,
+            )
+        with d2:
+            st.download_button(
+                "Fishbone (.png)", data=case["png"],
+                file_name=f"EdgeGuard_{case_id}_fishbone.png", mime="image/png", **DL_W,
+            )
+        with d3:
+            st.download_button(
+                "Action tracker (.csv)", data=action_tracker_csv(data, meta),
+                file_name=f"EdgeGuard_{case_id}_actions.csv", mime="text/csv", **DL_W,
+            )
+        tab1, tab2, tab3 = st.tabs(["Saved 6M fishbone", "Saved 5 Whys & evidence", "Saved CAPA plan"])
+        with tab1:
+            st.image(case["png"])
+            st.caption("The diagram summarizes up to three causes per 6M category. All saved causes are in the register below and Word report.")
+            with st.expander("Full cause register"):
+                cards = "".join(panel_html(SIX_M_LABELS[k], ul_html(data["fishbone"].get(k, []))) for k in SIX_M)
+                st.markdown(f"<div class='grid3'>{cards}</div>", unsafe_allow_html=True)
+        with tab2:
+            st.markdown(panel_html("Immediate containment", ul_html(data["containment"])), unsafe_allow_html=True)
+            st.markdown(panel_html("Proposed 5-Whys investigation", chain_html(data["five_whys"])), unsafe_allow_html=True)
+            st.markdown(panel_html("Suspected root cause", f"<p>{text_html(data['suspected_root_cause'] or 'Not entered')}</p>"), unsafe_allow_html=True)
+            st.markdown(panel_html("Evidence to check", ul_html(data["evidence_to_check"])), unsafe_allow_html=True)
+            st.markdown(panel_html("Investigator's record",
+                kv_html("Status", data["root_status"])
+                + f"<p>{text_html(data['verified_root_cause'] or 'No verified cause entered')}</p>"
+                + f"<p>{text_html(data['verification_evidence'] or 'No supporting evidence entered')}</p>"), unsafe_allow_html=True)
+        with tab3:
+            for key, label in ACTION_FIELDS:
                 assignment = data["assignments"][key]
-                with owner_col:
-                    owner = st.text_input(
-                        f"{label} — responsible person / department", value=assignment["owner"],
-                        key=review_key(key + "_owner"),
-                    )
-                with date_col:
-                    target = st.text_input(
-                        f"{label} — target date", value=assignment["target"],
-                        key=review_key(key + "_target"), placeholder="e.g. 15-Jan-2027",
-                    )
-                edited["assignments"][key] = {"owner": owner, "target": target}
-        pending_col, verified_col = st.columns(2)
-        with pending_col:
-            saved_pending = st.form_submit_button("Save review (verification pending)", type="primary")
-        with verified_col:
-            saved_verified = st.form_submit_button("Save as investigator-verified")
+                st.markdown(panel_html(label,
+                            f"<p>{text_html(data[key] or 'Not entered')}</p>"
+                            + kv_html("Owner", assignment["owner"] or "Not assigned")
+                            + kv_html("Target", assignment["target"] or "Not scheduled")
+                            + kv_html("Action status", assignment.get("status", "Not started"))
+                            + kv_html("Schedule", schedule_status(assignment))
+                            + kv_html("Completed on", assignment.get("completed_on") or "Not entered")
+                            + f"<p>{text_html(assignment.get('completion_evidence') or 'No completion evidence recorded.')}</p>"),
+                            unsafe_allow_html=True)
+            st.markdown(panel_html("Effectiveness monitoring",
+                        kv_html("Outcome", data.get("effectiveness_outcome", "Pending"))
+                        + kv_html("Assessment date", data.get("effectiveness_date") or "Not entered")
+                        + f"<p>{text_html(data.get('effectiveness_evidence') or 'No assessment evidence recorded.')}</p>"),
+                        unsafe_allow_html=True)
 
-    if saved_pending or saved_verified:
-        try:
-            reviewed = review_result(edited, meta["severity"], confirm=saved_verified)
-            save_case(reviewed, meta)
-            case = st.session_state["rca_case"]
-            data = case["data"]
-            st.success("Review saved. Fishbone, Word report and action tracker are synchronized.")
-        except ValueError as exc:
-            st.error(str(exc))
-        except Exception:
-            st.error("Could not refresh the report. The last saved version is unchanged.")
+with history_tab:
+    st.subheader("CAPA history & monitoring")
+    st.caption(
+        "Saved reviews are kept only in this private Streamlit session. Download the JSON casebook "
+        "to your device for durable storage and restore it in a new session. The file contains case "
+        "details in readable text; keep it in an approved private location."
+    )
+    notice = st.session_state.pop("history_notice", None)
+    if notice:
+        (st.success if notice[0] == "success" else st.error)(notice[1])
 
-    st.subheader("3. Saved investigation and export")
-    if data["root_status"] == ROOT_VERIFIED:
-        st.success("Root cause marked verified by the investigator. QMS approval is still pending.")
+    current_book = st.session_state["casebook"]
+    if current_book:
+        backup_col, tracker_col = st.columns(2)
+        with backup_col:
+            st.download_button("Download full casebook (.json)", data=serialize_casebook(current_book),
+                               file_name=f"EdgeGuard_Casebook_{plant_today().isoformat()}.json",
+                               mime="application/json", **DL_W)
+        with tracker_col:
+            st.download_button("Download portfolio action tracker (.csv)",
+                               data=tracker_csv(current_book.values()),
+                               file_name=f"EdgeGuard_CAPA_Tracker_{plant_today().isoformat()}.csv",
+                               mime="text/csv", **DL_W)
+
+    with st.expander("Restore or clear casebook", expanded=not current_book):
+        uploaded = st.file_uploader(
+            "Restore or merge an EdgeGuard casebook (.json)", type=["json"], key="casebook_upload",
+            help="Up to 200 cases and 4 MB. Conflicting case IDs are never overwritten automatically.",
+        )
+        if st.button("Import casebook", disabled=uploaded is None, **BTN_W):
+            try:
+                if uploaded.size > MAX_BYTES:
+                    raise ValueError("Casebook is larger than 4 MB.")
+                imported = deserialize_casebook(uploaded.getvalue())
+                merged, added = merge_casebooks(st.session_state["casebook"], imported)
+                st.session_state["casebook"] = merged
+                st.session_state["history_notice"] = ("success", f"{added} new case(s) imported. Existing saved cases were not overwritten.")
+                st.rerun()
+            except ValueError as exc:
+                st.error(str(exc))
+            except Exception:
+                st.error("Unable to import this casebook. Your current history is unchanged.")
+        if st.session_state["casebook"]:
+            st.checkbox("I have saved my archive and want to clear this session's casebook.",
+                        key="confirm_clear_casebook")
+            st.button("Clear current casebook", disabled=not st.session_state.get("confirm_clear_casebook", False),
+                      on_click=clear_history, **BTN_W)
+
+    book = st.session_state["casebook"]
+    if not book:
+        st.info("No saved cases yet. Create a manual/AI investigation or restore a previously downloaded casebook.")
     else:
-        st.info("Root cause remains a hypothesis. Record the supporting evidence and confirm it in the review form.")
-    incomplete = missing_sections(data)
-    if incomplete:
-        st.warning("Draft sections still to complete: " + ", ".join(incomplete))
-    st.caption("Downloads use the last saved review. Case data is session-only; download copies before leaving.")
+        summary = dashboard(book)
+        metrics = st.columns(4)
+        for col, label, value in zip(metrics,
+            ["Saved CAPAs", "Overdue actions", "Due today", "Unscheduled actions"],
+            [summary["total"], summary["overdue"], summary["due_today"], summary["unscheduled"]]):
+            col.metric(label, value)
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Effective assessments", summary["effective"])
+        m2.metric("Ineffective assessments", summary["ineffective"])
+        m3.metric("Ready for QMS approval", summary["ready"])
+        st.caption(f"Schedule calculated as of {plant_today().isoformat()} (Pakistan time). Readiness never closes a case automatically.")
+        st.markdown("**Action follow-up**")
+        schedule_filter = st.radio("Show actions", ["Attention needed", "All", "Completed"],
+                                   horizontal=True, key="history_schedule_filter")
+        action_rows = summary["actions"]
+        if schedule_filter == "Attention needed":
+            action_rows = [r for r in action_rows if r["Schedule"] in ("Overdue", "Due today", "Unscheduled", "Invalid date")]
+        elif schedule_filter == "Completed":
+            action_rows = [r for r in action_rows if r["Action status"] == "Completed"]
+        if action_rows:
+            rank = {"Overdue": 0, "Due today": 1, "Unscheduled": 2, "Invalid date": 3,
+                    "Open": 4, "Completed late": 5, "Completed": 6}
+            action_rows = sorted(action_rows, key=lambda row: (rank.get(row["Schedule"], 7), -row["Days overdue"]))
+            st.dataframe(action_rows, hide_index=True, use_container_width=True)
+        else:
+            st.success("No actions match this filter.")
 
-    d1, d2, d3 = st.columns([1.4, 1, 1])
-    with d1:
-        st.download_button(
-            "CAPA report (.docx)", data=case["word"],
-            file_name=f"EdgeGuard_{case_id}.docx",
-            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", **DL_W,
-        )
-    with d2:
-        st.download_button(
-            "Fishbone (.png)", data=case["png"],
-            file_name=f"EdgeGuard_{case_id}_fishbone.png", mime="image/png", **DL_W,
-        )
-    with d3:
-        st.download_button(
-            "Action tracker (.csv)", data=action_tracker_csv(data, meta),
-            file_name=f"EdgeGuard_{case_id}_actions.csv", mime="text/csv", **DL_W,
-        )
-    tab1, tab2, tab3 = st.tabs(["Saved 6M fishbone", "Saved 5 Whys & evidence", "Saved CAPA plan"])
-    with tab1:
-        st.image(case["png"])
-        st.caption("The diagram summarizes up to three causes per 6M category. All saved causes are in the register below and Word report.")
-        with st.expander("Full cause register"):
-            cards = "".join(panel_html(SIX_M_LABELS[k], ul_html(data["fishbone"].get(k, []))) for k in SIX_M)
-            st.markdown(f"<div class='grid3'>{cards}</div>", unsafe_allow_html=True)
-    with tab2:
-        st.markdown(panel_html("Immediate containment", ul_html(data["containment"])), unsafe_allow_html=True)
-        st.markdown(panel_html("Proposed 5-Whys investigation", chain_html(data["five_whys"])), unsafe_allow_html=True)
-        st.markdown(panel_html("Suspected root cause", f"<p>{text_html(data['suspected_root_cause'] or 'Not entered')}</p>"), unsafe_allow_html=True)
-        st.markdown(panel_html("Evidence to check", ul_html(data["evidence_to_check"])), unsafe_allow_html=True)
-        st.markdown(panel_html("Investigator's record",
-            kv_html("Status", data["root_status"])
-            + f"<p>{text_html(data['verified_root_cause'] or 'No verified cause entered')}</p>"
-            + f"<p>{text_html(data['verification_evidence'] or 'No supporting evidence entered')}</p>"), unsafe_allow_html=True)
-    with tab3:
-        for key, label in ACTION_FIELDS:
-            assignment = data["assignments"][key]
-            st.markdown(panel_html(label,
-                        f"<p>{text_html(data[key] or 'Not entered')}</p>"
-                        + kv_html("Owner", assignment["owner"] or "Not assigned")
-                        + kv_html("Target", assignment["target"] or "Not scheduled")), unsafe_allow_html=True)
+        st.markdown("**Saved case register**")
+        query = st.text_input("Search case ID, problem, reference or process", key="history_search").strip().casefold()
+        case_rows = [r for r in summary["cases"] if not query or
+                     any(query in str(r[k]).casefold() for k in ("CAPA ID", "Problem", "Reference", "Process"))]
+        if case_rows:
+            case_rows.sort(key=lambda r: book[r["CAPA ID"]]["updated_at"], reverse=True)
+            st.dataframe(case_rows, hide_index=True, use_container_width=True)
+            choices = [r["CAPA ID"] for r in case_rows]
+            st.selectbox("Select a saved case to reopen", choices, key="history_case_choice",
+                         format_func=lambda cid: f"{cid} | {book[cid]['meta']['stage']} | {book[cid]['meta']['reference'] or 'No reference'}")
+            st.button("Open selected case", on_click=open_history_case, **BTN_W,
+                      help="Any unsaved review edits will be discarded. Saved casebook entries are retained.")
+        else:
+            st.info("No cases match the search.")
 
 st.caption(
     "EdgeGuard AI is a decision-support tool. The investigation team must verify AI-suggested causes "

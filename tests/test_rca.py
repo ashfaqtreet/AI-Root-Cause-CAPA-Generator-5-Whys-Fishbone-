@@ -63,7 +63,7 @@ class RCATests(unittest.TestCase):
         self.assertEqual(len(rows), 4)
         self.assertEqual(rows[1][0], self.meta["id"])
         self.assertTrue(rows[1][2].startswith("'="))
-        self.assertEqual(rows[1][3:5], ["QC Eng", "15-Jan-2027"])
+        self.assertEqual(rows[1][3:5], ["QC Eng", "2027-01-15"])
 
     def test_report_and_png_reflect_saved_edits(self):
         fields = blank_result("Major")
@@ -93,7 +93,7 @@ class RCATests(unittest.TestCase):
         texts = [p.text for p in doc.paragraphs]
         texts.extend(cell.text for table in doc.tables for row in table.rows for cell in row.cells)
         content = "\n".join(texts)
-        for expected in (self.meta["id"], "Batch B-109", "Trial record R-17", "QC Engineer", "15-Jan-2027", "Fourth full cause", "Verified by investigator", "Open – Draft pending approval"):
+        for expected in (self.meta["id"], "Batch B-109", "Trial record R-17", "QC Engineer", "2027-01-15", "Fourth full cause", "Verified by investigator", "Open – Draft pending approval"):
             self.assertIn(expected, content)
 
     def test_blank_manual_report_can_be_generated(self):

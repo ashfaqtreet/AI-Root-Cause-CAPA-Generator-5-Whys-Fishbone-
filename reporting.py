@@ -11,7 +11,7 @@ from docx.shared import Inches, Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.section import WD_ORIENT
 from docx.enum.table import WD_TABLE_ALIGNMENT, WD_CELL_VERTICAL_ALIGNMENT
-from rca_core import SIX_M, SIX_M_LABELS, ACTION_FIELDS
+from rca_core import SIX_M, SIX_M_LABELS, ACTION_FIELDS, readiness_status
 
 def draw_a4_fishbone(defect_title, stage, fishbone_data, date=""):
     """Render a printable 6M overview, with full causes retained in the register."""
@@ -245,7 +245,7 @@ def build_a4_word_report(data, meta, fishbone_png):
     section("6. CORRECTIVE & PREVENTIVE ACTION PLAN")
     ct = doc.add_table(rows=1, cols=3)
     ct.style = "Table Grid"
-    for i, h in enumerate(["Action Type", "Action Description", "Owner / Target"]):
+    for i, h in enumerate(["Action Type", "Action Description", "Owner / Target / Follow-up"]):
         set_cell_text(ct.cell(0, i), h, True, "FFFFFF", 8)
         shade_cell(ct.cell(0, i), "164E73")
     action_rows = []
@@ -253,13 +253,28 @@ def build_a4_word_report(data, meta, fishbone_png):
         assignment = data.get("assignments", {}).get(key, {})
         owner = assignment.get("owner") or "Not assigned"
         target = assignment.get("target") or "Not scheduled"
-        action_rows.append((label, data.get(key) or "Not entered", f"{owner} / {target}"))
+        status = assignment.get("status", "Not started")
+        completed_on = assignment.get("completed_on") or "Not entered"
+        proof = assignment.get("completion_evidence") or "Not entered"
+        follow_up = f"Owner: {owner}\nTarget: {target}\nStatus: {status}\nCompleted: {completed_on}\nEvidence: {proof}"
+        action_rows.append((label, data.get(key) or "Not entered", follow_up))
     for vals in action_rows:
         cells = ct.add_row().cells
         for i, val in enumerate(vals):
             set_cell_text(cells[i], val, bold=(i == 0), size=8)
 
-    section("7. QMS APPROVAL & SIGN-OFF")
+    section("7. EFFECTIVENESS MONITORING & CLOSURE READINESS")
+    for label, value in (
+        ("Assessment outcome", data.get("effectiveness_outcome", "Pending")),
+        ("Assessment date", data.get("effectiveness_date")),
+        ("Actual effectiveness evidence", data.get("effectiveness_evidence")),
+        ("QMS readiness", readiness_status(data)),
+    ):
+        para = doc.add_paragraph()
+        para.add_run(label + ": ").bold = True
+        para.add_run(value or "Not entered")
+    doc.add_paragraph("Readiness is an indication only. QMS approval and formal closure require authorized review.")
+    section("8. QMS APPROVAL & SIGN-OFF")
     stbl = doc.add_table(rows=2, cols=3)
     stbl.style = "Table Grid"
     for i, role in enumerate(["Prepared By (QC)", "Reviewed By (Production)", "Approved By (QMS)"]):
