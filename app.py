@@ -334,6 +334,62 @@ hr{border-color:var(--line) !important}
 .sheet{padding:10px;background:#dfe7ef;border:1px solid var(--line)}
 .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
 @media (max-width:900px){.grid3{grid-template-columns:1fr}}
+/* Light surfaces must keep their own ink instead of inheriting the dark page text.
+   Streamlit uses both React Aria and older BaseWeb widgets across releases. */
+[data-testid="stAlertContainer"],[data-testid="stAlert"] [data-baseweb="notification"]{
+  background-color:#fff !important;color:#000 !important;
+}
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentSuccess"]){background-color:#f1fbf6 !important}
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentInfo"]){background-color:#edf5ff !important}
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"]){background-color:#fff8e6 !important}
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentError"]){background-color:#ffecec !important}
+[data-testid="stAlertContainer"] *,[data-testid="stAlert"] [data-baseweb="notification"] *{
+  color:#000 !important;
+}
+[data-testid="stSelectbox"] [role="group"]:has(>input[role="combobox"]),
+[data-baseweb="select"]>div{
+  background:#f8fafc !important;color:#000 !important;border-color:#94a3b8 !important;
+}
+[data-testid="stSelectbox"] input[role="combobox"],[data-testid="stSelectbox"] [role="group"] button,
+[data-baseweb="select"] *{
+  color:#000 !important;-webkit-text-fill-color:#000 !important;
+}
+[data-testid="stSelectbox"] input[role="combobox"]::placeholder{color:#475569 !important;-webkit-text-fill-color:#475569 !important;opacity:1}
+[role="listbox"],[data-baseweb="popover"] [data-baseweb="menu"],[data-baseweb="popover"] ul{
+  background:#fff !important;color:#000 !important;
+}
+[role="listbox"] [role="option"],[role="listbox"] [role="option"] *,
+[data-baseweb="option"],[data-baseweb="option"] *,[data-baseweb="popover"] li,[data-baseweb="popover"] li *{
+  color:#000 !important;
+}
+[role="listbox"] [role="option"]:hover,[role="listbox"] [role="option"][aria-selected="true"],
+[data-baseweb="option"]:hover,[data-baseweb="popover"] li:hover{background-color:#dbeafe !important}
+[data-testid="stBaseButton-secondaryFormSubmit"],[data-testid="stBaseButton-secondaryFormSubmit"] *{
+  color:#000 !important;
+}
+[data-testid="stBaseButton-secondaryFormSubmit"]{
+  background:#fff !important;border:1px solid #94a3b8 !important;
+}
+[data-testid="stBaseButton-secondaryFormSubmit"]:hover{background:#dbeafe !important}
+[data-testid="stBaseButton-primaryFormSubmit"]{
+  background:linear-gradient(100deg,#075985,#1d4ed8) !important;border-color:#67e8f9 !important;color:#fff !important;
+}
+[data-testid="stBaseButton-primaryFormSubmit"] *{color:#fff !important}
+[data-testid="stFileUploaderDropzone"]{
+  background:#f8fafc !important;color:#000 !important;border:1px solid #94a3b8 !important;
+}
+[data-testid="stFileUploaderDropzone"] *{color:#000 !important}
+[data-testid="stFileUploaderDropzone"] button{background:#fff !important;border-color:#94a3b8 !important}
+[data-testid="stFileUploaderDropzone"] button:hover{background:#dbeafe !important}
+/* Hints on dark fields and dark panels should stay legible as well. */
+[data-testid="stTextInput"] input::placeholder,[data-testid="stTextArea"] textarea::placeholder{
+  color:var(--muted) !important;opacity:1;
+}
+[data-testid="stCaptionContainer"] small,[data-testid="stCaptionContainer"] p,
+[data-testid="stCaptionContainer"] span{color:var(--muted) !important}
+[data-testid="stAlertContainer"] [data-testid="stCaptionContainer"] *,
+[data-testid="stFileUploaderDropzone"] [data-testid="stCaptionContainer"] *{color:#000 !important}
+
 """
 
 st.markdown(f"<style>{VARS_CSS}{STATIC_CSS}</style>", unsafe_allow_html=True)
