@@ -91,13 +91,13 @@ THEMES = {
         "bg": "#060A11", "panel": "#0D1624", "panel-alt": "#111D2E", "input": "#0A1320",
         "line": "rgba(120,165,205,.24)", "text": "#E6EEF7", "muted": "#93A7BD",
         "cyan": "#22D3EE", "blue": "#3B82F6", "amber": "#FBBF24", "grid": "rgba(34,211,238,.055)",
-        "glow": "rgba(34,211,238,.12)",
+        "glow": "rgba(34,211,238,.12)", "note-bg": "#111D2E", "note-ink": "#FFFFFF",
     },
     "Light": {
         "bg": "#E9EFF6", "panel": "#FFFFFF", "panel-alt": "#F1F5F9", "input": "#FFFFFF",
         "line": "rgba(15,42,67,.20)", "text": "#0F1E30", "muted": "#475A70",
         "cyan": "#0284C7", "blue": "#1D4ED8", "amber": "#B45309", "grid": "rgba(2,132,199,.07)",
-        "glow": "rgba(2,132,199,.10)",
+        "glow": "rgba(2,132,199,.10)", "note-bg": "#FFFFFF", "note-ink": "#101828",
     },
 }
 
@@ -175,6 +175,11 @@ def ul_html(items):
 
 def panel_html(title, inner):
     return f"<div class='panel'><div class='panel-in'><h3>{esc(title)}</h3>{inner}</div></div>"
+
+
+def guidance_note(message):
+    """Render important guidance at normal body contrast, rather than as muted captions."""
+    st.markdown(f"<div class='guidance-note' role='note'>{text_html(message)}</div>", unsafe_allow_html=True)
 
 
 def kv_html(label, value):
@@ -334,6 +339,21 @@ hr{border-color:var(--line) !important}
 .sheet{padding:10px;background:#dfe7ef;border:1px solid var(--line)}
 .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
 @media (max-width:900px){.grid3{grid-template-columns:1fr}}
+/* Important instructions must remain readable in either display theme. */
+.guidance-note{
+  color:var(--note-ink) !important;
+  background:var(--note-bg) !important;
+  border:1px solid var(--line);
+  border-left:3px solid var(--cyan);
+  border-radius:6px;
+  font-size:1rem;
+  font-weight:500;
+  line-height:1.55;
+  padding:12px 14px;
+  margin:4px 0 8px;
+  overflow-wrap:anywhere;
+}
+.guidance-note *{color:var(--note-ink) !important}
 /* Light surfaces must keep their own ink instead of inheriting the dark page text.
    Streamlit uses both React Aria and older BaseWeb widgets across releases. */
 [data-testid="stAlertContainer"],[data-testid="stAlert"] [data-baseweb="notification"]{
@@ -486,14 +506,14 @@ with investigation_tab:
             + "<p class='muted'>AI-generated causes are hypotheses. Confirm them with process data, inspection and team investigation.</p>"
         )
         st.markdown(panel_html("Investigation scope", scope), unsafe_allow_html=True)
-        st.caption("Choose the process, defect category and severity in the sidebar. The reference stays in this session and report; it is not sent as a separate AI field.")
+        guidance_note("Choose the process, defect category and severity in the sidebar. The reference stays in this session and report; it is not sent as a separate AI field.")
 
-    st.caption(
+    guidance_note(
         "AI generation sends the defect, process, severity and observations to Groq. "
         "Remove confidential plant or personal information before using it. Manual mode makes no AI request."
     )
     if "rca_case" in st.session_state:
-        st.caption("Starting a new case preserves the previous saved review in CAPA History. Unsaved edits are not retained.")
+        guidance_note("Starting a new case preserves the previous saved review in CAPA History. Unsaved edits are not retained.")
 
     c1, c2 = st.columns([1.4, 1])
     with c1:
