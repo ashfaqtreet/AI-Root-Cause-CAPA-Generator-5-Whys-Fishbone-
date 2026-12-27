@@ -21,6 +21,6 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
       - name: Compile app
-        run: python -m compileall -q app.py rca_core.py reporting.py casebook.py
+        run: python -m compileall -q app.py rca_core.py reporting.py casebook.py defect_catalog.py
       - name: Unit and Streamlit smoke tests
         run: python -m unittest discover -s tests -v
