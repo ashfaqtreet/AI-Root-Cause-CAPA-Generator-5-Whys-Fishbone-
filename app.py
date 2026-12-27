@@ -1,24 +1,15 @@
 import base64
 import html
 import inspect
-import io
-import json
-import re
-from datetime import datetime
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-import matplotlib.patches as patches
 import streamlit as st
 from groq import Groq
-from PIL import Image
-from docx import Document
-from docx.shared import Inches, Pt, RGBColor
-from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.enum.section import WD_ORIENT
-from docx.enum.table import WD_TABLE_ALIGNMENT, WD_CELL_VERTICAL_ALIGNMENT
+from rca_core import (
+    ACTION_FIELDS, ROOT_VERIFIED, SIX_M, SIX_M_LABELS, SYSTEM_PROMPT, action_tracker_csv,
+    blank_result, build_case_meta, normalize_result, parse_json_loose,
+    review_result, missing_sections, clean_text,
+)
+from reporting import draw_a4_fishbone, build_a4_word_report
 
 st.set_page_config(
     page_title="EdgeGuard AI | RCA & CAPA Copilot",
@@ -87,16 +78,6 @@ PROBLEM_TYPES = [
     "Customer complaint / field failure",
     "Other (describe below)",
 ]
-
-SIX_M = ["Man", "Machine", "Material", "Method", "Measurement", "Mother Nature"]
-SIX_M_LABELS = {
-    "Man": "Man (Operator)",
-    "Machine": "Machine (Equipment)",
-    "Material": "Material (Steel / Coating)",
-    "Method": "Method (Process / SOP)",
-    "Measurement": "Measurement (QC / Gauges)",
-    "Mother Nature": "Environment",
-}
 
 SAMPLE_DEFECT = (
     "Micro-chipping (5–12 microns) detected on the cutting edge after finish grinding "
@@ -229,6 +210,15 @@ def get_secret_key():
 
 st.session_state.setdefault("defect_input", "")
 
+
+def load_example():
+    st.session_state["defect_input"] = SAMPLE_DEFECT
+    st.session_state["stage_input"] = "Finish Grinding & Honing"
+    st.session_state["problem_input"] = PROBLEM_TYPES[0]
+    st.session_state["severity_input"] = "Major (Batch Quarantine)"
+    st.session_state["case_reference"] = "Illustrative example — not plant data"
+    st.session_state["observations_input"] = ""
+
 with st.sidebar:
     st.markdown(
         f"<div class='side-brand'><img src='{BLADE_LIGHT_URI}' alt=''><div><b>EdgeGuard AI</b>"
@@ -241,18 +231,17 @@ with st.sidebar:
         api_key = st.text_input("Groq API Key", type="password", placeholder="Paste your gsk_ key").strip()
 
     st.divider()
-    stage = st.selectbox("Blade manufacturing process", PROCESS_STAGES, index=9)
-    problem_type = st.selectbox("Problem / defect category", PROBLEM_TYPES, index=0)
+    stage = st.selectbox("Blade manufacturing process", PROCESS_STAGES, index=9, key="stage_input")
+    problem_type = st.selectbox("Problem / defect category", PROBLEM_TYPES, index=0, key="problem_input")
     severity = st.selectbox(
-        "Severity", ["Critical (Line Stop)", "Major (Batch Quarantine)", "Minor (Process Drift)"], index=1
+        "Severity", ["Critical (Line Stop)", "Major (Batch Quarantine)", "Minor (Process Drift)"], index=1, key="severity_input"
     )
     st.caption(
         "Select the process where the defect was detected. If the defect relates to another operation, "
         "choose Other / Support Process."
     )
     st.divider()
-    if st.button("Load sample blade defect", **BTN_W):
-        st.session_state["defect_input"] = SAMPLE_DEFECT
+    st.button("Load illustrative blade defect", on_click=load_example, **BTN_W)
 
 # ----------------------- Theme + CSS -----------------------
 T = THEMES[theme_mode]
@@ -310,7 +299,8 @@ hr{border-color:var(--line) !important}
 .b1{transform:translate(44px,-30px) translateZ(52px)}
 @keyframes drift{0%,100%{transform:rotateX(58deg) rotateZ(-34deg)}50%{transform:rotateX(49deg) rotateZ(-27deg)}}
 @media (prefers-reduced-motion:reduce){.stack{animation:none}}
-@media (max-width:900px){.hero{flex-direction:column;align-items:flex-start}.hero-scene{flex:0 0 190px;width:100%;height:190px}.hero h1{font-size:2.3rem}}
+@media (max-width:900px){.hero{flex-direction:column;align-items:flex-start;gap:8px;padding:22px;min-height:0}.hero-scene{flex:0 0 110px;width:100%;height:110px;overflow:hidden}.blade{width:170px;left:calc(50% - 108px);top:20px}.hero h1{font-size:2.1rem}.hero .lead{font-size:.96rem}}
+@media (max-width:600px){.block-container{padding-top:2rem}.hero{padding:18px;margin-bottom:12px}.hero-scene{display:none}.hero h1{font-size:1.8rem}.chips{gap:5px}.chips span{font-size:.73rem;padding:4px 8px}.kv{display:block}.kv .v{display:block;text-align:left}.panel-in{padding:14px}.stTabs [data-baseweb="tab-list"]{overflow-x:auto}.stTabs [data-baseweb="tab"]{white-space:nowrap}}
 .panel{padding:1px;margin:10px 0;background:linear-gradient(135deg,var(--cyan),var(--line) 38%,var(--line));clip-path:polygon(0 0,calc(100% - 18px) 0,100% 18px,100% 100%,18px 100%,0 calc(100% - 18px))}
 .panel-in{background:var(--panel);padding:18px 22px;clip-path:polygon(0 0,calc(100% - 17px) 0,100% 17px,100% 100%,17px 100%,0 calc(100% - 17px))}
 .panel-in h3{margin:0 0 10px 0;font-size:1.12rem;font-weight:600;color:var(--text) !important}
@@ -345,8 +335,8 @@ st.markdown(f"<style>{VARS_CSS}{STATIC_CSS}</style>", unsafe_allow_html=True)
 
 st.markdown(
     "<div class='hero'><div class='hero-copy'><h1>EdgeGuard AI</h1>"
-    "<p class='lead'>Describe a blade defect and get the root cause analysis, 6M fishbone and a finished "
-    "CAPA report, without hours of brainstorming.</p>"
+    "<p class='lead'>Describe a blade defect and prepare a 5-Whys investigation, 6M fishbone and "
+    "CAPA draft. Review the evidence, assign actions and export an editable report.</p>"
     "<div class='chips'><span>6M fishbone</span><span>5-Whys</span><span>ISO 9001 CAPA</span>"
     "<span>Editable Word report</span></div></div>"
     "<div class='hero-scene'><div class='stack'>"
@@ -357,357 +347,22 @@ st.markdown(
 )
 
 
-# ----------------------- Diagram image for preview / PNG / Word -----------------------
-def draw_a4_fishbone(defect_title, stage, fishbone_data):
-    fig, ax = plt.subplots(figsize=(11.69, 8.27), dpi=250)
-    fig.patch.set_facecolor("white")
-    ax.set_facecolor("white")
-    ax.set_xlim(0, 100)
-    ax.set_ylim(0, 70)
-    ax.axis("off")
-    ax.add_patch(patches.Rectangle((1.5, 1.5), 97, 67, linewidth=1.5, edgecolor="#1e293b", facecolor="none"))
-    ax.add_patch(patches.Rectangle((1.5, 62.5), 97, 6, linewidth=1, edgecolor="#1e293b", facecolor="#102a43"))
-    # small double-edge blade mark in the header
-    ax.add_patch(patches.FancyBboxPatch((3.2, 63.7), 7.4, 3.6, boxstyle="round,pad=0.0,rounding_size=0.3",
-                                        linewidth=0.8, edgecolor="#64748b", facecolor="#cbd5e1"))
-    ax.add_patch(patches.FancyBboxPatch((5.4, 64.9), 3.0, 1.2, boxstyle="round,pad=0.0,rounding_size=0.6",
-                                        linewidth=0, facecolor="#102a43"))
-    ax.add_patch(patches.Rectangle((3.2, 63.7), 7.4, 0.35, facecolor="#22d3ee", linewidth=0))
-    ax.add_patch(patches.Rectangle((3.2, 66.95), 7.4, 0.35, facecolor="#22d3ee", linewidth=0))
-    ax.text(12.0, 65.5, "EdgeGuard AI  |  ISHIKAWA (6M) ROOT CAUSE FISHBONE", color="white", fontsize=12,
-            weight="bold", va="center")
-    ax.text(96.5, 65.5, f"{stage} | {datetime.now():%Y-%m-%d}", color="#bae6fd", fontsize=8, ha="right", va="center")
-    y = 33.5
-    ax.annotate("", xy=(77, y), xytext=(6, y), arrowprops=dict(arrowstyle="->", lw=3, color="#102a43"))
-    head = patches.FancyBboxPatch((77.5, 25.5), 19, 16, boxstyle="round,pad=.5", linewidth=2,
-                                  edgecolor="#b91c1c", facecolor="#fff1f2")
-    ax.add_patch(head)
-    ax.text(87, 39, "EFFECT / DEFECT", color="#b91c1c", fontsize=8, weight="bold", ha="center")
-    lines, curr = [], ""
-    for word in str(defect_title).split():
-        if not curr:
-            curr = word
-        elif len(curr + " " + word) <= 23:
-            curr = curr + " " + word
-        else:
-            lines.append(curr)
-            curr = word
-    if curr:
-        lines.append(curr)
-    ax.text(87, 32, "\n".join(lines[:5]), color="#142238", fontsize=8.5, weight="bold", ha="center", va="center")
-    categories = [
-        ("Man", "Man (Operator)", 24, 56, 15, True),
-        ("Machine", "Machine (Equipment)", 47, 56, 38, True),
-        ("Material", "Material (Steel / Coating)", 70, 56, 61, True),
-        ("Method", "Method (Process / SOP)", 24, 11, 15, False),
-        ("Measurement", "Measurement (QC / Gauges)", 47, 11, 38, False),
-        ("Mother Nature", "Environment", 70, 11, 61, False),
-    ]
-    for key, label, xt, yt, xs, top in categories:
-        ax.plot([xt, xs], [yt, y], color="#0284c7", lw=2)
-        py = yt + (0.8 if top else -3.8)
-        ax.add_patch(patches.FancyBboxPatch((xt - 9.5, py), 19, 3.2, boxstyle="round,pad=.25",
-                                            edgecolor="#0369a1", facecolor="#e0f2fe"))
-        ax.text(xt, py + 1.6, label, color="#0c4a6e", fontsize=7.3, weight="bold", ha="center", va="center")
-        causes = fishbone_data.get(key, [])
-        for idx, cause in enumerate(causes[:3]):
-            frac = [0.30, 0.62, 0.88][idx]
-            rx, ry = xt + frac * (xs - xt), yt + frac * (y - yt)
-            ax.plot([rx - 13.5, rx], [ry, ry], color="#64748b", lw=1)
-            txt = str(cause)
-            if len(txt) > 34:
-                txt = txt[:31] + "..."
-            ax.text(rx - .4, ry + .35 if top else ry - .35, "• " + txt, color="#24364b", fontsize=6.5,
-                    ha="right", va="bottom" if top else "top")
-    ax.text(3.5, 3, "EdgeGuard AI | 6M cause categories | Review and validate causes with process owners",
-            color="#64748b", fontsize=7)
-    out = io.BytesIO()
-    plt.savefig(out, format="png", dpi=250, bbox_inches="tight", pad_inches=.1)
-    plt.close(fig)
-    out.seek(0)
-    return out.getvalue()
-
-
-# ----------------------- Word formatting helpers -----------------------
-def shade_cell(cell, fill):
-    from docx.oxml import OxmlElement
-    from docx.oxml.ns import qn
-
-    tc_pr = cell._tc.get_or_add_tcPr()
-    for old in tc_pr.findall(qn("w:shd")):
-        tc_pr.remove(old)
-    shd = OxmlElement("w:shd")
-    shd.set(qn("w:val"), "clear")
-    shd.set(qn("w:color"), "auto")
-    shd.set(qn("w:fill"), fill)
-    # Schema order: shd must come before vAlign, otherwise Word may flag the file.
-    v_align = tc_pr.find(qn("w:vAlign"))
-    if v_align is not None:
-        v_align.addprevious(shd)
-    else:
-        tc_pr.append(shd)
-
-
-def set_cell_text(cell, text, bold=False, color="142238", size=9):
-    cell.text = ""
-    p = cell.paragraphs[0]
-    p.paragraph_format.space_after = Pt(2)
-    r = p.add_run(str(text))
-    r.bold = bold
-    r.font.name = "Aptos"
-    r.font.size = Pt(size)
-    r.font.color.rgb = RGBColor.from_string(color)
-    cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
-    return p
-
-
-def add_fishbone_page(doc, defect_desc, stage, fishbone, fishbone_png):
-    """Place the exact same rendered fishbone graphic used by the Streamlit preview,
-    followed by a Word-native, editable cause register."""
-    with Image.open(io.BytesIO(fishbone_png)) as im:
-        w_px, h_px = im.size
-    # Fit inside the landscape A4 printable area so the picture never spills to a blank page.
-    pic_width = min(10.7, 7.1 * w_px / h_px)
-
-    image_paragraph = doc.add_paragraph()
-    image_paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    image_paragraph.paragraph_format.space_before = Pt(0)
-    image_paragraph.paragraph_format.space_after = Pt(0)
-    image_paragraph.add_run().add_picture(io.BytesIO(fishbone_png), width=Inches(pic_width))
-
-    doc.add_page_break()
-    reg_heading = doc.add_paragraph()
-    reg_heading.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    reg_run = reg_heading.add_run("EDITABLE 6M CAUSE REGISTER")
-    reg_run.bold = True
-    reg_run.font.size = Pt(14)
-    reg_run.font.color.rgb = RGBColor(15, 42, 67)
-
-    meta = doc.add_paragraph()
-    meta.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    mr = meta.add_run(f"Process: {stage}    |    Problem: {defect_desc}    |    Date: {datetime.now():%d-%b-%Y}")
-    mr.font.size = Pt(8)
-    mr.font.color.rgb = RGBColor(2, 132, 199)
-
-    labels = [(SIX_M_LABELS[k], k) for k in SIX_M]
-    table = doc.add_table(rows=1, cols=2)
-    table.style = "Table Grid"
-    table.alignment = WD_TABLE_ALIGNMENT.CENTER
-    set_cell_text(table.cell(0, 0), "6M Category", True, "FFFFFF", 9)
-    set_cell_text(table.cell(0, 1), "Possible Causes / Investigation Points (editable)", True, "FFFFFF", 9)
-    shade_cell(table.cell(0, 0), "164E73")
-    shade_cell(table.cell(0, 1), "164E73")
-
-    for label, key in labels:
-        cells = table.add_row().cells
-        set_cell_text(cells[0], label, True, "0C4A6E", 9)
-        shade_cell(cells[0], "DCEFFA")
-        causes = fishbone.get(key, []) or ["Add investigation cause here"]
-        set_cell_text(cells[1], "\n".join(f"• {cause}" for cause in causes), False, "1F2937", 9)
-
-    note = doc.add_paragraph(
-        "Note: The fishbone graphic above matches the application preview. "
-        "Edit individual cause statements in this register; update and regenerate "
-        "the report if you want the graphic itself to reflect those edits. "
-        "Validate suspected causes with actual process evidence before confirming root cause."
-    )
-    note.paragraph_format.space_before = Pt(6)
-    for run in note.runs:
-        run.italic = True
-        run.font.size = Pt(8)
-        run.font.color.rgb = RGBColor(90, 100, 115)
-
-
-def build_a4_word_report(data, stage, defect_desc, problem_type, fishbone_png):
-    doc = Document()
-    sec = doc.sections[0]
-    sec.page_width, sec.page_height = Inches(8.27), Inches(11.69)
-    sec.top_margin = Inches(.55)
-    sec.bottom_margin = Inches(.55)
-    sec.left_margin = Inches(.6)
-    sec.right_margin = Inches(.6)
-
-    title = doc.add_paragraph()
-    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    tr = title.add_run("CORRECTIVE & PREVENTIVE ACTION (CAPA) REPORT")
-    tr.bold = True
-    tr.font.size = Pt(16)
-    tr.font.color.rgb = RGBColor(15, 42, 67)
-    sub = doc.add_paragraph()
-    sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    sr = sub.add_run("ISO 9001:2015 | Razor Blade Manufacturing | EdgeGuard AI")
-    sr.font.size = Pt(9)
-    sr.font.color.rgb = RGBColor(2, 132, 199)
-
-    meta = doc.add_table(rows=4, cols=4)
-    meta.style = "Table Grid"
-    rows = [
-        ("Document ID", f"CAPA-{datetime.now():%Y%m%d-%H%M}", "Date", f"{datetime.now():%d-%b-%Y}"),
-        ("Process Stage", stage, "Problem Type", problem_type),
-        ("Severity", data.get("severity", "Major"), "Department", "QC / QA & QMS"),
-        ("Status", "Open – Investigation / containment", "Prepared by", "________________"),
-    ]
-    for ri, row in enumerate(rows):
-        for ci, val in enumerate(row):
-            set_cell_text(meta.cell(ri, ci), val, bold=(ci in (0, 2)), size=8)
-            if ci in (0, 2):
-                shade_cell(meta.cell(ri, ci), "E8F1F8")
-
-    def section(text):
-        p = doc.add_paragraph()
-        p.paragraph_format.space_before = Pt(8)
-        p.paragraph_format.space_after = Pt(3)
-        r = p.add_run(text)
-        r.bold = True
-        r.font.size = Pt(11)
-        r.font.color.rgb = RGBColor(3, 105, 161)
-
-    section("1. NON-CONFORMANCE / DEFECT DESCRIPTION")
-    p = doc.add_paragraph(defect_desc)
-    p.paragraph_format.space_after = Pt(3)
-    for r in p.runs:
-        r.font.size = Pt(9)
-
-    section("2. IMMEDIATE CONTAINMENT ACTION (0–24 HOURS)")
-    for item in data.get("containment", []):
-        p = doc.add_paragraph(str(item), style="List Bullet")
-        for r in p.runs:
-            r.font.size = Pt(9)
-
-    section("3. 5-WHYS ROOT CAUSE DRILL-DOWN")
-    wt = doc.add_table(rows=1, cols=2)
-    wt.style = "Table Grid"
-    set_cell_text(wt.cell(0, 0), "Step", True, "FFFFFF", 9)
-    set_cell_text(wt.cell(0, 1), "Investigation Finding", True, "FFFFFF", 9)
-    shade_cell(wt.cell(0, 0), "164E73")
-    shade_cell(wt.cell(0, 1), "164E73")
-    for i, finding in enumerate(data.get("five_whys", []), 1):
-        cells = wt.add_row().cells
-        set_cell_text(cells[0], f"Why #{i}", True, size=8)
-        set_cell_text(cells[1], finding, size=8)
-
-    section("4. CORRECTIVE & PREVENTIVE ACTION PLAN")
-    ct = doc.add_table(rows=1, cols=3)
-    ct.style = "Table Grid"
-    for i, h in enumerate(["Action Type", "Action Description", "Owner / Target"]):
-        set_cell_text(ct.cell(0, i), h, True, "FFFFFF", 8)
-        shade_cell(ct.cell(0, i), "164E73")
-    action_rows = [
-        ("Corrective Action", data.get("corrective_action", ""), "Process & QC Engineer / 48 hours"),
-        ("Preventive Action", data.get("preventive_action", ""), "QMS & Production / 7 days"),
-        ("Effectiveness Verification", data.get("verification", ""), "QC / QA / 30 days"),
-    ]
-    for vals in action_rows:
-        cells = ct.add_row().cells
-        for i, val in enumerate(vals):
-            set_cell_text(cells[i], val, bold=(i == 0), size=8)
-
-    section("5. QMS APPROVAL & SIGN-OFF")
-    stbl = doc.add_table(rows=2, cols=3)
-    stbl.style = "Table Grid"
-    for i, role in enumerate(["Prepared By (QC)", "Reviewed By (Production)", "Approved By (QMS)"]):
-        set_cell_text(stbl.cell(0, i), role, True, size=8)
-        set_cell_text(stbl.cell(1, i), "Signature / Date: __________________", size=8)
-
-    # Landscape fishbone page: the same graphic as the Streamlit preview.
-    sec2 = doc.add_section()
-    sec2.orientation = WD_ORIENT.LANDSCAPE
-    sec2.page_width, sec2.page_height = Inches(11.69), Inches(8.27)
-    sec2.top_margin = Inches(.4)
-    sec2.bottom_margin = Inches(.4)
-    sec2.left_margin = Inches(.45)
-    sec2.right_margin = Inches(.45)
-    add_fishbone_page(doc, defect_desc, stage, data.get("fishbone", {}), fishbone_png)
-
-    out = io.BytesIO()
-    doc.save(out)
-    out.seek(0)
-    return out.getvalue()
-
-
-# ----------------------- AI response handling -----------------------
-def parse_json_loose(text):
-    """Parse JSON even if the model wraps it in code fences or adds stray text."""
-    text = (text or "").strip()
-    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.I).strip()
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        start, end = text.find("{"), text.rfind("}")
-        if start != -1 and end > start:
-            return json.loads(text[start:end + 1])
-        raise
-
-
-def as_list(value):
-    if value is None:
-        return []
-    if isinstance(value, str):
-        return [value] if value.strip() else []
-    if isinstance(value, dict):
-        return [f"{k}: {v}" for k, v in value.items()]
-    if isinstance(value, (list, tuple)):
-        return [str(v) for v in value if str(v).strip()]
-    return [str(value)]
-
-
-def as_text(value):
-    if isinstance(value, (list, tuple)):
-        return "\n".join(str(v) for v in value)
-    if isinstance(value, dict):
-        return "\n".join(f"{k}: {v}" for k, v in value.items())
-    return "" if value is None else str(value)
-
-
-def normalize_result(parsed, severity_value):
-    """Make the model output safe for the diagram, Word report and UI whatever shape it returns."""
-    if not isinstance(parsed, dict):
-        raise ValueError("The AI response was not a JSON object.")
-    fishbone_raw = parsed.get("fishbone")
-    if not isinstance(fishbone_raw, dict):
-        fishbone_raw = {}
-    fishbone = {}
-    for key in SIX_M:
-        raw = fishbone_raw.get(key)
-        if raw is None and key == "Mother Nature":
-            raw = fishbone_raw.get("Environment")
-        fishbone[key] = as_list(raw)
-    return {
-        "containment": as_list(parsed.get("containment")),
-        "five_whys": as_list(parsed.get("five_whys")),
-        "fishbone": fishbone,
-        "corrective_action": as_text(parsed.get("corrective_action")),
-        "preventive_action": as_text(parsed.get("preventive_action")),
-        "verification": as_text(parsed.get("verification")),
-        "severity": severity_value,
-    }
-
-
-SYSTEM_PROMPT = """
-You are a senior QC/QA, process engineering and QMS specialist in a double-edge razor blade manufacturing plant.
-Return ONLY valid JSON with this schema:
-{
- "containment": ["..."],
- "five_whys": ["Why 1...", "Why 2...", "Why 3...", "Why 4...", "Why 5 (probable root cause)..."],
- "fishbone": {
-  "Man": ["..."], "Machine": ["..."], "Material": ["..."],
-  "Method": ["..."], "Measurement": ["..."], "Mother Nature": ["..."]
- },
- "corrective_action": "...", "preventive_action": "...", "verification": "..."
-}
-Provide 2-4 concise, technically relevant possible causes for EACH 6M category. Keep fishbone causes short enough to fit a diagram, but meaningful.
-Use the selected process and problem category to tailor analysis to razor blade manufacture. Consider relevant operations such as steel receipt/slitting, stamping/perforation, deburring, heat treatment, electroplating, printing, strip qualifying, grinding/honing, sputtering, PTFE coating, sintering, final inspection, wrapping and packing.
-Do not invent measurements, test results, confirmed facts, or a definitive root cause. Clearly frame unverified causes as hypotheses to be checked. Include evidence-based containment, corrective action, prevention and effectiveness checks.
-"""
-
-# ----------------------- Main form -----------------------
+# ----------------------- Investigation setup -----------------------
+st.subheader("1. Investigation setup")
 left, right = st.columns([1.45, 1])
 with left:
     defect_input = st.text_area(
         "Describe the non-conformance / shop-floor defect",
         key="defect_input",
         height=150,
-        placeholder="Example: Uneven PTFE coating thickness on Batch B-109 is causing high initial cutting force (>45 g)...",
+        max_chars=6000,
+        placeholder="What happened, where, when, quantity affected, and the specification or expected condition?",
+    )
+    reference = st.text_input("Case / batch / machine reference (optional)", key="case_reference", max_chars=180)
+    observations = st.text_area(
+        "Known observations or inspection results (optional)",
+        key="observations_input", height=100, max_chars=6000,
+        placeholder="Enter only actual observations, e.g. instrument reading, inspection finding, trial or process record.",
     )
 with right:
     scope = (
@@ -715,98 +370,221 @@ with right:
         + "<p class='muted'>AI-generated causes are hypotheses. Confirm them with process data, inspection and team investigation.</p>"
     )
     st.markdown(panel_html("Investigation scope", scope), unsafe_allow_html=True)
+    st.caption("Choose the process, defect category and severity in the sidebar. The reference stays in this session and report; it is not sent as a separate AI field.")
 
-generate_clicked = st.button("Generate root cause analysis and CAPA report", type="primary", **BTN_W)
+st.caption(
+    "AI generation sends the defect, process, severity and observations to Groq. "
+    "Remove confidential plant or personal information before using it. Manual mode makes no AI request."
+)
+if "rca_case" in st.session_state:
+    st.caption("Starting another case replaces the current session draft. Export it first if you need to retain it.")
 
-if generate_clicked:
-    if not api_key:
-        st.error("Add your GROQ_API_KEY in Streamlit Secrets or enter it in the sidebar.")
-    elif not defect_input.strip():
+c1, c2 = st.columns([1.4, 1])
+with c1:
+    generate_clicked = st.button("Generate AI draft", type="primary", **BTN_W)
+with c2:
+    manual_clicked = st.button("Start manual RCA draft", **BTN_W)
+
+
+def save_case(data, meta):
+    """Render first, then replace the saved snapshot together."""
+    png = draw_a4_fishbone(meta["defect"], meta["stage"], data["fishbone"], meta["date"])
+    word = build_a4_word_report(data, meta, png)
+    st.session_state["rca_case"] = {"data": data, "meta": meta, "png": png, "word": word}
+
+
+if generate_clicked or manual_clicked:
+    if not clean_text(defect_input):
         st.warning("Enter a defect description first.")
+    elif generate_clicked and not api_key:
+        st.error("Add your GROQ_API_KEY in Streamlit Secrets or enter it in the sidebar, or start a manual draft.")
     else:
-        with st.spinner("Investigating the selected blade process and preparing the RCA / CAPA report..."):
+        source = "AI-assisted draft (Groq)" if generate_clicked else "Manual investigation draft"
+        meta = build_case_meta(stage, problem_type, severity, defect_input, reference, observations, source)
+        with st.spinner("Preparing the investigation draft..."):
             try:
-                client = Groq(api_key=api_key)
-                user_msg = (
-                    f"Manufacturing stage: {stage}\nProblem type: {problem_type}\nSeverity: {severity}\n"
-                    f"Defect description: {defect_input}\n"
-                    "Prepare a practical, evidence-based investigation suitable for an ISO 9001 CAPA record."
-                )
-                response = client.chat.completions.create(
-                    model="openai/gpt-oss-120b",
-                    messages=[{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user_msg}],
-                    temperature=0.2,
-                    response_format={"type": "json_object"},
-                )
-                parsed = normalize_result(parse_json_loose(response.choices[0].message.content), severity)
-                png = draw_a4_fishbone(defect_input, stage, parsed["fishbone"])
-                docx_bytes = build_a4_word_report(parsed, stage, defect_input, problem_type, png)
-                st.session_state["rca_data"] = parsed
-                st.session_state["fishbone_png"] = png
-                st.session_state["word_bytes"] = docx_bytes
-                st.session_state["rca_meta"] = {"stage": stage, "problem_type": problem_type, "defect": defect_input}
-            except Exception as exc:
-                st.error(f"Analysis failed: {exc}")
+                parsed = blank_result(severity)
+                if generate_clicked:
+                    client = Groq(api_key=api_key, timeout=40, max_retries=1)
+                    user_msg = (
+                        f"Manufacturing stage: {stage}\nProblem type: {problem_type}\nSeverity: {severity}\n"
+                        f"Defect description: {meta['defect']}\n"
+                        f"Actual observations (if supplied): {meta['observations'] or 'None supplied'}\n"
+                        "Prepare a practical, evidence-based investigation draft suitable for an ISO 9001 CAPA record."
+                    )
+                    response = client.chat.completions.create(
+                        model="openai/gpt-oss-120b",
+                        messages=[{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user_msg}],
+                        temperature=0.2,
+                        response_format={"type": "json_object"},
+                    )
+                    parsed = normalize_result(parse_json_loose(response.choices[0].message.content), severity)
+                    if (not parsed["five_whys"] and not parsed["containment"]
+                            and not any(parsed["fishbone"].values()) and not any(parsed[key] for key, _ in ACTION_FIELDS)):
+                        raise ValueError("No usable analysis")
+                save_case(parsed, meta)
+                st.success("Draft created. Review and save the investigation below.")
+            except Exception:
+                # Avoid exposing credentials, request contents or raw provider error messages.
+                st.error("Could not create the draft. Check the API key, connection or service availability if using AI. You can retry or use manual mode. Any previous saved draft is unchanged.")
 
-# ----------------------- Results -----------------------
-if "rca_data" in st.session_state:
-    data = st.session_state["rca_data"]
-    meta = st.session_state.get("rca_meta", {})
+
+# ----------------------- Investigator review and synchronized exports -----------------------
+if "rca_case" in st.session_state:
+    case = st.session_state["rca_case"]
+    data, meta = case["data"], case["meta"]
+    case_id = meta["id"]
+
     st.divider()
-    st.subheader("Analysis results")
+    st.subheader("2. Review and validate the investigation")
+    st.caption(f"{case_id} | {meta['date']} | {meta['source']}")
     st.markdown(
         "<div class='stats'>"
-        f"<div class='stat'><span class='k'>Process stage</span><span class='v'>{esc(meta.get('stage', '—'))}</span></div>"
-        f"<div class='stat'><span class='k'>Problem category</span><span class='v'>{esc(meta.get('problem_type', '—'))}</span></div>"
-        f"<div class='stat {severity_class(data.get('severity', ''))}'><span class='k'>Severity</span>"
-        f"<span class='v'>{esc(data.get('severity', '—'))}</span></div>"
-        "</div>",
+        f"<div class='stat'><span class='k'>Process stage</span><span class='v'>{esc(meta['stage'])}</span></div>"
+        f"<div class='stat'><span class='k'>Problem category</span><span class='v'>{esc(meta['problem_type'])}</span></div>"
+        f"<div class='stat {severity_class(data['severity'])}'><span class='k'>Severity</span>"
+        f"<span class='v'>{esc(data['severity'])}</span></div></div>",
         unsafe_allow_html=True,
     )
-    d1, d2 = st.columns([1.5, 1])
+    st.markdown(panel_html("Saved case problem", f"<p>{text_html(meta['defect'])}</p>"), unsafe_allow_html=True)
+    if (
+        meta["stage"], meta["problem_type"], meta["severity"], meta["defect"],
+        meta["reference"], meta["observations"]
+    ) != (
+        stage, problem_type, severity, clean_text(defect_input),
+        clean_text(reference), clean_text(observations)
+    ):
+        st.warning("Setup fields have changed. The review and exports below still belong to the saved case. Generate or start a new draft to use the changed setup.")
+
+    # Per-case widget keys prevent one investigation from inheriting another's review.
+    def review_key(field):
+        return f"review::{case_id}::{field}"
+
+    with st.form(f"review_form_{case_id}"):
+        st.caption("Edit one item per line for the 5 Whys, possible causes and evidence checks. Save review to update the diagram and every export.")
+        a, b, c = st.tabs(["6M causes", "5 Whys & evidence", "CAPA assignments"])
+        edited = {"fishbone": {}, "assignments": {}}
+        with a:
+            for offset in (0, 2, 4):
+                cols = st.columns(2)
+                for col, key in zip(cols, SIX_M[offset:offset + 2]):
+                    with col:
+                        edited["fishbone"][key] = st.text_area(
+                            SIX_M_LABELS[key], value="\n".join(data["fishbone"].get(key, [])),
+                            key=review_key(key), height=110,
+                        )
+        with b:
+            edited["containment"] = st.text_area(
+                "Immediate containment", value="\n".join(data["containment"]),
+                key=review_key("containment"), height=110,
+            )
+            edited["five_whys"] = st.text_area(
+                "5 Whys causal chain (proposed findings)", value="\n".join(data["five_whys"]),
+                key=review_key("five_whys"), height=170,
+            )
+            edited["suspected_root_cause"] = st.text_area(
+                "Suspected root cause", value=data["suspected_root_cause"], key=review_key("suspected"), height=100,
+            )
+            edited["evidence_to_check"] = st.text_area(
+                "Evidence / tests needed to verify candidates", value="\n".join(data["evidence_to_check"]),
+                key=review_key("evidence_to_check"), height=120,
+            )
+            st.markdown("**Investigator's verification record**")
+            edited["verified_root_cause"] = st.text_area(
+                "Investigator-confirmed cause", value=data["verified_root_cause"], key=review_key("verified_cause"),
+                height=100, placeholder="Leave blank until supported by actual findings.",
+            )
+            edited["verification_evidence"] = st.text_area(
+                "Actual supporting evidence / test or record reference", value=data["verification_evidence"],
+                key=review_key("verification_evidence"), height=120,
+            )
+            st.caption("Only choose “Save as verified” when you have personally validated the recorded cause against actual supporting evidence.")
+        with c:
+            for key, label in ACTION_FIELDS:
+                edited[key] = st.text_area(
+                    label, value=data[key], key=review_key(key), height=120,
+                )
+                owner_col, date_col = st.columns(2)
+                assignment = data["assignments"][key]
+                with owner_col:
+                    owner = st.text_input(
+                        f"{label} — responsible person / department", value=assignment["owner"],
+                        key=review_key(key + "_owner"),
+                    )
+                with date_col:
+                    target = st.text_input(
+                        f"{label} — target date", value=assignment["target"],
+                        key=review_key(key + "_target"), placeholder="e.g. 15-Jan-2027",
+                    )
+                edited["assignments"][key] = {"owner": owner, "target": target}
+        pending_col, verified_col = st.columns(2)
+        with pending_col:
+            saved_pending = st.form_submit_button("Save review (verification pending)", type="primary")
+        with verified_col:
+            saved_verified = st.form_submit_button("Save as investigator-verified")
+
+    if saved_pending or saved_verified:
+        try:
+            reviewed = review_result(edited, meta["severity"], confirm=saved_verified)
+            save_case(reviewed, meta)
+            case = st.session_state["rca_case"]
+            data = case["data"]
+            st.success("Review saved. Fishbone, Word report and action tracker are synchronized.")
+        except ValueError as exc:
+            st.error(str(exc))
+        except Exception:
+            st.error("Could not refresh the report. The last saved version is unchanged.")
+
+    st.subheader("3. Saved investigation and export")
+    if data["root_status"] == ROOT_VERIFIED:
+        st.success("Root cause marked verified by the investigator. QMS approval is still pending.")
+    else:
+        st.info("Root cause remains a hypothesis. Record the supporting evidence and confirm it in the review form.")
+    incomplete = missing_sections(data)
+    if incomplete:
+        st.warning("Draft sections still to complete: " + ", ".join(incomplete))
+    st.caption("Downloads use the last saved review. Case data is session-only; download copies before leaving.")
+
+    d1, d2, d3 = st.columns([1.4, 1, 1])
     with d1:
         st.download_button(
-            "Download CAPA report with fishbone (.docx)",
-            data=st.session_state["word_bytes"],
-            file_name=f"EdgeGuard_CAPA_{datetime.now():%Y%m%d_%H%M}.docx",
-            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            **DL_W,
+            "CAPA report (.docx)", data=case["word"],
+            file_name=f"EdgeGuard_{case_id}.docx",
+            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", **DL_W,
         )
     with d2:
         st.download_button(
-            "Download fishbone image (.png)",
-            data=st.session_state["fishbone_png"],
-            file_name=f"EdgeGuard_Fishbone_{datetime.now():%Y%m%d}.png",
-            mime="image/png",
-            **DL_W,
+            "Fishbone (.png)", data=case["png"],
+            file_name=f"EdgeGuard_{case_id}_fishbone.png", mime="image/png", **DL_W,
         )
-
-    tab1, tab2, tab3 = st.tabs(["6M fishbone", "Containment and 5-Whys", "Corrective and preventive actions"])
+    with d3:
+        st.download_button(
+            "Action tracker (.csv)", data=action_tracker_csv(data, meta),
+            file_name=f"EdgeGuard_{case_id}_actions.csv", mime="text/csv", **DL_W,
+        )
+    tab1, tab2, tab3 = st.tabs(["Saved 6M fishbone", "Saved 5 Whys & evidence", "Saved CAPA plan"])
     with tab1:
-        st.markdown(
-            panel_html(
-                "6M Ishikawa diagram",
-                "<p>The Word report uses this same fishbone graphic. Every cause is also listed in an editable "
-                "Word cause register on the next page.</p>",
-            ),
-            unsafe_allow_html=True,
-        )
-        st.image(st.session_state["fishbone_png"])
-        with st.expander("Review fishbone causes"):
-            cards = "".join(
-                panel_html(SIX_M_LABELS[k], ul_html(data.get("fishbone", {}).get(k, []))) for k in SIX_M
-            )
+        st.image(case["png"])
+        st.caption("The diagram summarizes up to three causes per 6M category. All saved causes are in the register below and Word report.")
+        with st.expander("Full cause register"):
+            cards = "".join(panel_html(SIX_M_LABELS[k], ul_html(data["fishbone"].get(k, []))) for k in SIX_M)
             st.markdown(f"<div class='grid3'>{cards}</div>", unsafe_allow_html=True)
     with tab2:
-        c1, c2 = st.columns(2)
-        with c1:
-            st.markdown(panel_html("Immediate containment", ul_html(data.get("containment", []))), unsafe_allow_html=True)
-        with c2:
-            st.markdown(panel_html("5-Whys investigation", chain_html(data.get("five_whys", []))), unsafe_allow_html=True)
+        st.markdown(panel_html("Immediate containment", ul_html(data["containment"])), unsafe_allow_html=True)
+        st.markdown(panel_html("Proposed 5-Whys investigation", chain_html(data["five_whys"])), unsafe_allow_html=True)
+        st.markdown(panel_html("Suspected root cause", f"<p>{text_html(data['suspected_root_cause'] or 'Not entered')}</p>"), unsafe_allow_html=True)
+        st.markdown(panel_html("Evidence to check", ul_html(data["evidence_to_check"])), unsafe_allow_html=True)
+        st.markdown(panel_html("Investigator's record",
+            kv_html("Status", data["root_status"])
+            + f"<p>{text_html(data['verified_root_cause'] or 'No verified cause entered')}</p>"
+            + f"<p>{text_html(data['verification_evidence'] or 'No supporting evidence entered')}</p>"), unsafe_allow_html=True)
     with tab3:
-        st.markdown(panel_html("Corrective action", f"<p>{text_html(data.get('corrective_action', ''))}</p>"), unsafe_allow_html=True)
-        st.markdown(panel_html("Preventive action", f"<p>{text_html(data.get('preventive_action', ''))}</p>"), unsafe_allow_html=True)
-        st.markdown(panel_html("Effectiveness verification", f"<p>{text_html(data.get('verification', ''))}</p>"), unsafe_allow_html=True)
+        for key, label in ACTION_FIELDS:
+            assignment = data["assignments"][key]
+            st.markdown(panel_html(label,
+                        f"<p>{text_html(data[key] or 'Not entered')}</p>"
+                        + kv_html("Owner", assignment["owner"] or "Not assigned")
+                        + kv_html("Target", assignment["target"] or "Not scheduled")), unsafe_allow_html=True)
 
 st.caption(
     "EdgeGuard AI is a decision-support tool. The investigation team must verify AI-suggested causes "
