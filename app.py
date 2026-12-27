@@ -10,6 +10,10 @@ from rca_core import (
     review_result, missing_sections, clean_text, readiness_status, plant_today, tracker_csv, schedule_status,
 )
 from reporting import draw_a4_fishbone, build_a4_word_report
+from defect_catalog import (
+    PROCESS_STAGES, PROBLEM_TYPES, MANUAL_DEFECT, category_options,
+    matching_defects, make_defect_template,
+)
 from casebook import (dashboard, make_record, merge_casebooks, serialize_casebook,
                       deserialize_casebook, upsert_case, MAX_BYTES)
 
@@ -35,57 +39,6 @@ BTN_W = _stretch_kwargs(st.button)
 DL_W = _stretch_kwargs(st.download_button)
 
 # ----------------------- Static data -----------------------
-PROCESS_STAGES = [
-    "Raw Steel Receipt & Incoming Inspection",
-    "Slitting / Coil Preparation",
-    "Stamping & Perforation",
-    "Deburring, Washing & Cleaning",
-    "Heat Treatment & Hardening",
-    "Electroplating",
-    "Printing / Marking",
-    "Strip Qualifying & In-process Inspection",
-    "Rough Grinding",
-    "Finish Grinding & Honing",
-    "Edge Cleaning / Preparation",
-    "Sputtering (Cr/Pt Coating)",
-    "PTFE Polymer Coating",
-    "Sintering / Curing",
-    "Final Optical Inspection & Performance Testing",
-    "Blade Wrapping / Dispenser Loading",
-    "Cellophane / Cartoning / Packing",
-    "Finished Goods Storage & Dispatch",
-    "Other / Support Process",
-]
-
-PROBLEM_TYPES = [
-    "Cutting edge / sharpness / micro-chipping",
-    "Shaving smoothness / high initial cutting force",
-    "Burr / punching / perforation defect",
-    "Punching count / blades per kg / yield variation",
-    "Hardness / heat-treatment variation",
-    "Flatness / camber / dimensional variation",
-    "Grinding / honing marks or geometry variation",
-    "Coating thickness / adhesion / coverage",
-    "Sputtering / PTFE / sintering defect",
-    "Corrosion / rust / staining",
-    "Printing / marking / traceability issue",
-    "Final inspection / test failure",
-    "Wrapping / dispenser / one-tuck issue",
-    "Packaging / cellophane / carton defect",
-    "Raw material / steel quality issue",
-    "Machine breakdown / tooling / die wear",
-    "Process control / SOP / parameter deviation",
-    "Measurement / gauge / laboratory issue",
-    "Scrap / rework / material loss",
-    "Customer complaint / field failure",
-    "Other (describe below)",
-]
-
-SAMPLE_DEFECT = (
-    "Micro-chipping (5–12 microns) detected on the cutting edge after finish grinding "
-    "on Line 2, causing 3.2% batch rejection and high initial cutting force (>45 g)."
-)
-
 THEMES = {
     "Dark": {
         "bg": "#060A11", "panel": "#0D1624", "panel-alt": "#111D2E", "input": "#0A1320",
@@ -218,16 +171,96 @@ def get_secret_key():
 st.session_state.setdefault("defect_input", "")
 st.session_state.setdefault("casebook", {})
 st.session_state.setdefault("review_epoch", 0)
+st.session_state.setdefault("stage_input", PROCESS_STAGES[9])
+st.session_state.setdefault("problem_input", category_options(PROCESS_STAGES[9])[0])
+st.session_state.setdefault("include_all_categories", False)
+st.session_state.setdefault("specific_defect_input", MANUAL_DEFECT)
+st.session_state.setdefault("last_defect_template", "")
+st.session_state.setdefault("description_scope", None)
+st.session_state.setdefault("pending_specific_template", False)
 SEVERITIES = ["Critical (Line Stop)", "Major (Batch Quarantine)", "Minor (Process Drift)"]
+ILLUSTRATIVE_REFERENCE = "Illustrative example — not plant data"
+
+
+def current_scope():
+    return (st.session_state["stage_input"], st.session_state["problem_input"])
+
+
+def record_description_scope():
+    st.session_state["description_scope"] = current_scope()
+    st.session_state["pending_specific_template"] = False
+
+
+def reset_specific_defect():
+    """Discard only an untouched generated template; never overwrite original user evidence."""
+    previous = st.session_state.get("last_defect_template", "")
+    if previous and st.session_state.get("defect_input") == previous:
+        st.session_state["defect_input"] = ""
+        st.session_state["description_scope"] = None
+        if st.session_state.get("case_reference") == ILLUSTRATIVE_REFERENCE:
+            st.session_state["case_reference"] = ""
+    st.session_state["last_defect_template"] = ""
+    st.session_state["specific_defect_input"] = MANUAL_DEFECT
+    st.session_state["pending_specific_template"] = False
+
+
+def on_stage_changed():
+    st.session_state["include_all_categories"] = False
+    st.session_state["problem_input"] = category_options(st.session_state["stage_input"])[0]
+    reset_specific_defect()
+
+
+def on_category_mode_changed():
+    options = category_options(st.session_state["stage_input"], st.session_state["include_all_categories"])
+    if st.session_state["problem_input"] not in options:
+        st.session_state["problem_input"] = options[0]
+        reset_specific_defect()
+
+
+def apply_selected_defect():
+    stage_name, category = current_scope()
+    symptom = st.session_state.get("specific_defect_input")
+    if symptom not in matching_defects(stage_name, category):
+        return
+    template = make_defect_template(stage_name, category, symptom)
+    st.session_state["defect_input"] = template
+    st.session_state["last_defect_template"] = template
+    if st.session_state.get("case_reference") == ILLUSTRATIVE_REFERENCE:
+        st.session_state["case_reference"] = ""
+    record_description_scope()
+
+
+def on_specific_defect_changed():
+    # Auto-fill an empty description or replace a previously untouched template.
+    # Existing manually entered or edited text requires explicit replacement.
+    current = st.session_state.get("defect_input", "")
+    previous = st.session_state.get("last_defect_template", "")
+    if st.session_state.get("specific_defect_input") == MANUAL_DEFECT:
+        if previous and current == previous:
+            st.session_state["defect_input"] = ""
+            st.session_state["description_scope"] = None
+            if st.session_state.get("case_reference") == ILLUSTRATIVE_REFERENCE:
+                st.session_state["case_reference"] = ""
+        st.session_state["last_defect_template"] = ""
+        st.session_state["pending_specific_template"] = False
+    elif not current.strip() or current == previous:
+        apply_selected_defect()
+    else:
+        st.session_state["pending_specific_template"] = True
 
 
 def load_example():
-    st.session_state["defect_input"] = SAMPLE_DEFECT
-    st.session_state["stage_input"] = "Finish Grinding & Honing"
-    st.session_state["problem_input"] = PROBLEM_TYPES[0]
-    st.session_state["severity_input"] = "Major (Batch Quarantine)"
-    st.session_state["case_reference"] = "Illustrative example — not plant data"
+    stage_name, category = current_scope()
+    suggestions = matching_defects(stage_name, category)
+    symptom = suggestions[0] if suggestions else "Nonconformance requiring investigation"
+    st.session_state["specific_defect_input"] = symptom if suggestions else MANUAL_DEFECT
+    template = make_defect_template(stage_name, category, symptom, illustrative=True)
+    st.session_state["defect_input"] = template
+    st.session_state["last_defect_template"] = template
+    st.session_state["case_reference"] = ILLUSTRATIVE_REFERENCE
     st.session_state["observations_input"] = ""
+    record_description_scope()
+
 
 with st.sidebar:
     st.markdown(
@@ -241,17 +274,26 @@ with st.sidebar:
         api_key = st.text_input("Groq API Key", type="password", placeholder="Paste your gsk_ key").strip()
 
     st.divider()
-    stage = st.selectbox("Blade manufacturing process", PROCESS_STAGES, index=9, key="stage_input")
-    problem_type = st.selectbox("Problem / defect category", PROBLEM_TYPES, index=0, key="problem_input")
+    stage = st.selectbox("Blade manufacturing process", PROCESS_STAGES, key="stage_input", on_change=on_stage_changed)
+    all_categories = st.checkbox(
+        "Include cross-process categories", key="include_all_categories", on_change=on_category_mode_changed,
+        help="Use this for unusual defects that were detected at a different stage.",
+    )
+    relevant_categories = category_options(stage, all_categories)
+    if st.session_state["problem_input"] not in relevant_categories:
+        st.session_state["problem_input"] = relevant_categories[0]
+        reset_specific_defect()
+    problem_type = st.selectbox("Problem / defect category", relevant_categories,
+                               key="problem_input", on_change=reset_specific_defect)
     severity = st.selectbox(
         "Severity", SEVERITIES, index=1, key="severity_input"
     )
     st.caption(
         "Select the process where the defect was detected. If the defect relates to another operation, "
-        "choose Other / Support Process."
+        "use Include cross-process categories or Other / Support Process."
     )
     st.divider()
-    st.button("Load illustrative blade defect", on_click=load_example, **BTN_W)
+    st.button("Load matching illustrative defect", on_click=load_example, **BTN_W)
 
 # ----------------------- Theme + CSS -----------------------
 T = THEMES[theme_mode]
@@ -323,7 +365,7 @@ hr{border-color:var(--line) !important}
 .kv{display:flex;justify-content:space-between;gap:16px;padding:7px 0;border-bottom:1px solid var(--line)}
 .kv:last-of-type{border-bottom:0}
 .kv .k{color:var(--muted);font-size:.86rem;flex:0 0 auto}
-.kv .v{color:var(--text);font-weight:600;text-align:right}
+.kv .v{color:var(--text);font-weight:600;text-align:right;min-width:0;overflow-wrap:anywhere}
 .stats{display:grid;grid-template-columns:1.2fr 1.2fr .8fr;gap:12px;margin:6px 0 16px 0}
 .stat{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--cyan);padding:12px 16px}
 .stat .k{display:block;font-size:.8rem;color:var(--muted)}
@@ -456,6 +498,10 @@ def open_history_case():
         meta = record["meta"]
         st.session_state["stage_input"] = meta["stage"] if meta["stage"] in PROCESS_STAGES else PROCESS_STAGES[-1]
         st.session_state["problem_input"] = meta["problem_type"] if meta["problem_type"] in PROBLEM_TYPES else PROBLEM_TYPES[-1]
+        st.session_state["include_all_categories"] = st.session_state["problem_input"] not in category_options(st.session_state["stage_input"])
+        st.session_state["specific_defect_input"] = MANUAL_DEFECT
+        st.session_state["last_defect_template"] = ""
+        record_description_scope()
         st.session_state["severity_input"] = meta["severity"] if meta["severity"] in SEVERITIES else SEVERITIES[1]
         st.session_state["defect_input"] = meta["defect"]
         st.session_state["case_reference"] = meta["reference"]
@@ -475,6 +521,10 @@ def clear_history():
     st.session_state.pop("history_case_choice", None)
     st.session_state["review_epoch"] += 1
     st.session_state["defect_input"] = ""
+    st.session_state["specific_defect_input"] = MANUAL_DEFECT
+    st.session_state["last_defect_template"] = ""
+    st.session_state["description_scope"] = None
+    st.session_state["pending_specific_template"] = False
     st.session_state["case_reference"] = ""
     st.session_state["observations_input"] = ""
     st.session_state["confirm_clear_casebook"] = False
@@ -487,14 +537,37 @@ with investigation_tab:
     st.subheader("1. Investigation setup")
     left, right = st.columns([1.45, 1])
     with left:
+        symptoms = matching_defects(stage, problem_type)
+        symptom_choices = [MANUAL_DEFECT] + symptoms
+        if st.session_state["specific_defect_input"] not in symptom_choices:
+            st.session_state["specific_defect_input"] = MANUAL_DEFECT
+        specific_defect = st.selectbox(
+            "Matching defect / symptom", symptom_choices,
+            key="specific_defect_input", on_change=on_specific_defect_changed,
+            help="Suggestions follow the selected process and problem category. Choose a symptom or enter your own description.",
+        )
+        if specific_defect != MANUAL_DEFECT:
+            st.button("Use selected defect template", on_click=apply_selected_defect, **BTN_W,
+                      help="Replace the description with an editable template for this specific defect.")
         defect_input = st.text_area(
             "Describe the non-conformance / shop-floor defect",
             key="defect_input",
+            on_change=record_description_scope,
             height=150,
             max_chars=6000,
             placeholder="What happened, where, when, quantity affected, and the specification or expected condition?",
         )
         reference = st.text_input("Case / batch / machine reference (optional)", key="case_reference", max_chars=180)
+        description_scope = st.session_state.get("description_scope")
+        stale_description = bool(clean_text(defect_input) and description_scope is not None
+                                 and tuple(description_scope) != (stage, problem_type))
+        if stale_description:
+            st.warning("The description was entered for a different process or problem category. Review or replace it to match the current selection.")
+            st.button("Keep description for this selection", on_click=record_description_scope, **BTN_W)
+        elif st.session_state["pending_specific_template"]:
+            guidance_note("Your existing description was retained. Apply the selected template or edit your description to reflect the new symptom.")
+        elif specific_defect != MANUAL_DEFECT and st.session_state.get("last_defect_template") == defect_input:
+            guidance_note("Replace the template prompts with actual findings before generating a real investigation.")
         observations = st.text_area(
             "Known observations or inspection results (optional)",
             key="observations_input", height=100, max_chars=6000,
@@ -502,11 +575,12 @@ with investigation_tab:
         )
     with right:
         scope = (
-            kv_html("Process", stage) + kv_html("Problem type", problem_type) + kv_html("Severity", severity)
+            kv_html("Process", stage) + kv_html("Problem type", problem_type)
+            + kv_html("Matching defect", specific_defect) + kv_html("Severity", severity)
             + "<p class='muted'>AI-generated causes are hypotheses. Confirm them with process data, inspection and team investigation.</p>"
         )
         st.markdown(panel_html("Investigation scope", scope), unsafe_allow_html=True)
-        guidance_note("Choose the process, defect category and severity in the sidebar. The reference stays in this session and report; it is not sent as a separate AI field.")
+        guidance_note("Choose the process and defect category in the sidebar, then select a matching defect above or enter your own observations. The case reference stays in this session and report; it is not sent as a separate AI field.")
 
     guidance_note(
         "AI generation sends the defect, process, severity and observations to Groq. "
@@ -525,6 +599,10 @@ with investigation_tab:
     if generate_clicked or manual_clicked:
         if not clean_text(defect_input):
             st.warning("Enter a defect description first.")
+        elif stale_description:
+            st.warning("Review the defect description for the current process and category before starting a new investigation.")
+        elif st.session_state["pending_specific_template"]:
+            st.warning("Apply the selected defect template or update the description before starting a new investigation.")
         elif generate_clicked and not api_key:
             st.error("Add your GROQ_API_KEY in Streamlit Secrets or enter it in the sidebar, or start a manual draft.")
         else:

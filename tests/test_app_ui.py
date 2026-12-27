@@ -9,6 +9,58 @@ UI_AVAILABLE = all(importlib.util.find_spec(name) is not None for name in ("stre
 
 @unittest.skipUnless(UI_AVAILABLE, "Streamlit/Groq dependencies are not installed")
 class StreamlitSmokeTest(unittest.TestCase):
+    def test_cascading_defect_selection_and_manual_evidence(self):
+        from streamlit.testing.v1 import AppTest
+        from defect_catalog import PROCESS_STAGES, HARDNESS, WRAPPING, MANUAL_DEFECT
+
+        path = Path(__file__).resolve().parents[1] / "app.py"
+        app = AppTest.from_file(str(path), default_timeout=30).run()
+        self.assertFalse(app.exception)
+
+        def select(key, value):
+            app.selectbox(key=key).set_value(value).run()
+            self.assertFalse(app.exception)
+
+        def click(label):
+            next(button for button in app.button if button.label == label).click().run()
+            self.assertFalse(app.exception)
+
+        heat_treatment = PROCESS_STAGES[4]
+        wrapping = PROCESS_STAGES[15]
+        select("stage_input", heat_treatment)
+        self.assertEqual(app.selectbox(key="problem_input").value, HARDNESS)
+        self.assertNotIn(WRAPPING, app.selectbox(key="problem_input").options)
+        self.assertIn("Hardness below specification", app.selectbox(key="specific_defect_input").options)
+        select("specific_defect_input", "Hardness below specification")
+        template = app.text_area(key="defect_input").value
+        self.assertIn(heat_treatment, template)
+        self.assertIn("Hardness below specification", template)
+        select("stage_input", wrapping)
+        self.assertEqual(app.selectbox(key="problem_input").value, WRAPPING)
+        self.assertEqual(app.selectbox(key="specific_defect_input").value, MANUAL_DEFECT)
+        self.assertEqual(app.text_area(key="defect_input").value, "")
+        self.assertIn("Blade wrapper slipping / misfeeding", app.selectbox(key="specific_defect_input").options)
+
+        app.text_area(key="defect_input").set_value("Actual wrapper slipping observed").run()
+        select("stage_input", heat_treatment)
+        self.assertEqual(app.text_area(key="defect_input").value, "Actual wrapper slipping observed")
+        self.assertTrue(any("different process" in item.value for item in app.warning))
+        click("Start manual RCA draft")
+        self.assertNotIn("rca_case", app.session_state)
+        select("specific_defect_input", "Hardness above specification")
+        self.assertEqual(app.text_area(key="defect_input").value, "Actual wrapper slipping observed")
+        click("Use selected defect template")
+        self.assertIn("Hardness above specification", app.text_area(key="defect_input").value)
+        click("Start manual RCA draft")
+        meta = app.session_state["rca_case"]["meta"]
+        self.assertEqual(meta["stage"], heat_treatment)
+        self.assertEqual(meta["problem_type"], HARDNESS)
+        self.assertIn("Hardness above specification", meta["defect"])
+
+        click("Load matching illustrative defect")
+        self.assertIn("not actual plant data", app.text_area(key="defect_input").value)
+        self.assertIn(heat_treatment, app.text_area(key="defect_input").value)
+
     def test_create_save_reopen_manual_cases(self):
         from streamlit.testing.v1 import AppTest
 
